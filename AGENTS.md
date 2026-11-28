@@ -6,7 +6,11 @@ For coordinated local work, follow the sibling [bartl-app entry point](../bartl-
 
 Identify the governing revision and relevant local changes. Honor a requested exact revision, resolve conflicting versions before implementation, and do not switch branches automatically. Unpublished local guidance does not establish public package availability or qualification.
 
+Follow the shared [documentation ownership rule](../bartl-app/AGENTS.md#documentation-ownership).
+
 ## Historical evidence
+
+The 0.1.0 record below has no corresponding published GitHub release record. Preserve this evidence until it is retained at that owner; it does not govern current operation.
 
 Release 0.1.0 was qualified on Hetzner/K3s 1.36.5, Helm 4.3.1, Restic 0.2.1 and Keycloak 0.5.1. It exercised initialization with/without backup, restart without backup access, independent-state reconstruction, native 16.0.7-to-17.0.1 replacement, HTTP/SSH Git, LFS, issues/PRs, attachments/packages, permissions, SSH identity and real-browser Keycloak login. Failure cases covered malformed lookup, corrupt recovery, interrupted preparation, stop precedence, publication retry and downgrade refusal without changing retained inputs.
 
@@ -23,8 +27,6 @@ Release 0.1.0 was qualified on Hetzner/K3s 1.36.5, Helm 4.3.1, Restic 0.2.1 and 
 The image source remains reachable at `refs/evidence/candidate-05-source`. `tests/package-proof.mjs` final removal continuation binds fourteen earlier passed cases to that same image/source. The image was not rebuilt; the chart was repackaged only for the consistent controller image name, then published-digest installation/readiness/restored content and anonymous chart/image acquisition were verified.
 
 Planned removal finished publication before uninstall. Retained-state reinstall produced a new backup whose new Git files, issue and package restored independently. That synthetic single-node capture observed 15.651 seconds of serving-Pod readiness interruption, with a 17.087-second polling upper bound; neither is end-user availability or a production guarantee. Independent volumes on one node do not establish provider-loss fencing.
-
-The 0.2.3 backup declaration correction makes omission eligible for preparation and explicit false opt out. Published 0.2.2 declares omission ineligible. Standalone operation still needs a destination to enable backup. The exact 0.2.3 candidate passed all fifteen package-proof cases and fresh OIDC/TOTP on native 17.0.1; retain artifact identities and limits in its release record, without treating standalone checks as composed acceptance or overwriting 0.2.2.
 
 ## Build and publication identity
 
@@ -108,7 +110,7 @@ kubectl -n "$NS" patch forgejoapplication/forgejo --type=merge \
 kubectl -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=10m
 ```
 
-Use the green HTTPS URL and the protected native OIDC user in the fixture's `oidc.json`, with a fresh browser session and the selected validating trust. Require provider login, callback and a non-administrator Forgejo account; verify the selected MFA policy separately. Capture subsequent browser-created state through the README's capture interface before finalization. This acceptance extends the same artifact proof; it does not turn the earlier failed setup attempts into passing runs.
+Use the green HTTPS URL and the protected native OIDC user in the fixture's `oidc.json`, with a fresh browser session and the selected validating trust. Require provider login, callback and a non-administrator Forgejo account; verify the selected MFA policy separately. Capture subsequent browser-created state through the README's capture interface before finalization.
 
 After exact-candidate qualification and with stable publication authorized, publish the same retained bytes. Authorization may cover candidate upload and stable publication together; an explicit reserved gate or material exception still requires a decision.
 
@@ -159,9 +161,14 @@ yq -i '.services.keycloak.application.replicas = 0 | .services.keycloak.ingress.
 helm upgrade keycloak "$LAB_QUALIFICATION_DIR/bartl-keycloak-0.8.0.tgz" \
   -n forgejo-keycloak --reset-values -f "$LAB_QUALIFICATION_DIR/keycloak.values.json" \
   --wait=legacy --timeout=5m
+kubectl -n forgejo-keycloak wait keycloakapplication/keycloak \
+  --for=condition=Stopped --timeout=10m
+kubectl -n forgejo-keycloak wait keycloakapplication/keycloak \
+  --for=condition=Quiescent --timeout=10m
+kubectl -n forgejo-keycloak get pods,jobs
 ```
 
-Require current-generation `Stopped` and `Quiescent` with no executing native work, then follow [Keycloak removal](../bartl-keycloak/README.md#uninstall-the-deployment) with `NS=forgejo-keycloak` and `RELEASE=keycloak`. This fixture has no Keycloak backup schedule to suspend.
+Require current-generation `Stopped` and `Quiescent` with no executing native work, then follow [Keycloak 0.8.0 removal](https://github.com/bartlapp/bartl-keycloak/blob/v0.8.0/README.md#uninstall-the-deployment) with `NS=forgejo-keycloak` and `RELEASE=keycloak`. This fixture has no Keycloak backup schedule to suspend. Use that version's uninstall step only: the fixture's direct-instance values were already stopped above, so do not run deployment-selector preparation.
 
 ```bash
 yq -i '.services.restic.replicas = 0' "$LAB_QUALIFICATION_DIR/backup/values.json"
@@ -170,4 +177,16 @@ helm upgrade backup "$LAB_QUALIFICATION_DIR/bartl-restic-0.3.0.tgz" \
   --wait=legacy --timeout=5m
 ```
 
-Continue [Restic's stop/drain and finalization checks](../bartl-restic/README.md#supported-uninstall) with `NS=forgejo-backup`, `RELEASE=backup` and `CLAIM=repository`; do not run its deployment-selector preparation against these standalone fixture values. Keep controllers alive until their applications finalize. Only afterward delete the fixture-owned namespaces/PVCs under the authorized data disposition, remove its owned DNS records, and dispose of protected fixture files. Preserve the base, shared CRDs and operator/provider identities.
+Continue with [Restic 0.3.0 stop/drain and finalization checks](https://github.com/bartlapp/bartl-restic/blob/v0.3.0/README.md#supported-uninstall), binding the fixture's retained access and direct-instance files:
+
+```bash
+CTX=$(kubectl config current-context)
+NS=forgejo-backup
+RELEASE=backup
+INSTANCE=restic
+CLAIM=repository
+VALUES="$LAB_QUALIFICATION_DIR/backup/values.json"
+CHART="$LAB_QUALIFICATION_DIR/bartl-restic-0.3.0.tgz"
+```
+
+Its pinned procedure uses direct-instance values, not deployment selectors. Keep controllers alive until their applications finalize. Only afterward delete the fixture-owned namespaces/PVCs under the authorized data disposition, remove its owned DNS records, and dispose of protected fixture files. Preserve the base, shared CRDs and operator/provider identities.

@@ -10,7 +10,7 @@ New deployment: follow the recipe below. Existing deployment: [resume access](#r
 
 ## Supported profile and release
 
-Prerelease **0.3.0-dev.4** targets Linux amd64, Kubernetes 1.30+, one SQLite process and native Forgejo 16.0.7 or 17.0.1. The exercised standalone profile is accepted; its [release record](https://github.com/bartlapp/bartl-forgejo/releases/tag/v0.3.0-dev.4) binds artifact identities, direct and reused evidence, and limits. The supported forward upgrade is **replacement from 16.0.7 to 17.0.1**. Native preparation owns initialization/reconstruction/migration; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
+This procedure selects prerelease **[0.3.0-dev.4](https://github.com/bartlapp/bartl-forgejo/releases/tag/v0.3.0-dev.4)** for Linux amd64, Kubernetes 1.30+, one SQLite process and native Forgejo 16.0.7 or 17.0.1. Its release record owns artifact identities, qualification results and version-specific limits. The supported forward upgrade is **replacement from 16.0.7 to 17.0.1**. Existing and restored data enter the same native preparation and migration path; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
 
 Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik, cert-manager and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
 
@@ -33,7 +33,7 @@ export PACKAGE_VERSION
 PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-forgejo" | yq -er '.version')
 ```
 
-These procedures require `forgejo.bartl.sh/v1alpha2`. Published 0.2.3 remains a historical release with its own [release evidence](https://github.com/bartlapp/bartl-forgejo/releases/tag/v0.2.3) and replica-through-Helm interface; it does not implement these instructions. There is no migration or adoption of old application resources. Use a separate target cluster if an existing cluster-wide CRD/controller cannot safely coexist with this API. Candidate qualification and publication identities belong in its release record, not historical results.
+These procedures require `forgejo.bartl.sh/v1alpha2`; the older replica-through-Helm interface requires its [version-bound instructions](https://github.com/bartlapp/bartl-forgejo/blob/v0.2.3/README.md). There is no migration or adoption of old application resources. Use a separate target cluster if an existing cluster-wide CRD/controller cannot safely coexist with this API.
 
 The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing/SSH host-key records independently of the covered failure domain. Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
 
@@ -366,7 +366,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BOOTSTRAP_SEC
 
 Leave this unset for ordinary production trust. For a private CA or an explicitly isolated staging-ACME test, supply a PEM bundle containing the intended public roots and additional CA certificates. This is outbound Forgejo client trust, not an ingress certificate, an OIDC identity or a backup member. Retain the supplied bundle and selection independently under `protected/client-ca/`; replacement and reinstall recreate the same configuration Secret from those files. Do not put staging roots into normal production inputs.
 
-With the newly built candidate image selected, or historical 0.2.3 when following its matching released procedure, select the supplied bundle once:
+Select the supplied bundle once:
 
 ```bash
 export CLIENT_CA_BUNDLE=/absolute/path/to/supplied/ca-bundle.pem
@@ -470,7 +470,7 @@ Require current-generation Ready and the intended native version, trusted HTTPS 
 
 ### Register Forgejo's native authentication source
 
-For selected OIDC, configuration rendering declares native OAuth arguments, discovery URL and callback but does not mutate Forgejo's database. After successful installation, read those declarations and inspect native auth sources. When returning in another session, load retained context and [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first:
+For selected OIDC, configuration rendering declares native OAuth arguments, discovery URL and callback but does not mutate Forgejo's database. Native authentication-source registration remains manual application-specific setup; the package does not automate it. After successful installation, read those declarations and inspect native auth sources. When returning in another session, load retained context and [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first:
 
 The commands run in the serving container, so they inherit its optional native `SSL_CERT_FILE` environment without a second CA flag. Use the ready, restarted Pod after trust changes; do not use an old Pod or a workstation binary with different roots.
 
@@ -668,7 +668,7 @@ Use this sequence for same-release reconstruction or supported native 16.0.7 →
 
 Arrange the interruption/data-loss boundary first. The environment must restrict target **HTTP and SSH** to acceptance operators without alternate-route bypass. No production effects or ordinary writes are allowed during validation. This package has no cross-provider fencing; if predecessor authority cannot be withdrawn, do not promote. DNS changes alone are insufficient.
 
-Before interrupting the source, obtain the explicitly selected replacement candidate chart after real build/publication. Reuse a matching package entry; select an unused key only for a different artifact. This does not change the source package or native version:
+Before interrupting the source, obtain the explicitly selected released replacement chart. Reuse a matching package entry; select an unused key only for a different artifact. This does not change the source package or native version:
 
 ```bash
 export TARGET_PACKAGE=forgejo-replacement
@@ -1056,6 +1056,6 @@ Hand over exact artifacts, effective installation/native configuration, native i
 
 The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OAuth arguments; protected identity remains external. Refresh resolved bindings after provider changes.
 
-[Maintainer procedures and historical evidence](AGENTS.md#historical-evidence) retain exact runtime qualification and build/publication instructions. Historical application reconstruction on one node does not qualify this rewritten sequence, provider-loss activation or production-scale interruption limits.
+[Maintainer procedures](AGENTS.md#build-and-publication-identity) own build/publication and additional qualification instructions. [Release records](https://github.com/bartlapp/bartl-forgejo/releases) own exact artifact evidence and consequential qualification limits; composed-run evidence belongs to the [integration record](https://github.com/bartlapp/bartl-app/blob/main/docs/reference-installation/README.md#qualification).
 
 Authored code is Apache-2.0. Forgejo is GPL-3.0-or-later; upstream notices/licenses and corresponding source are retained separately in the combined image. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
