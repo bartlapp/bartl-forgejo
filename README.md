@@ -162,7 +162,7 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 yq '.oidc.requests[strenv(INSTANCE)]' "$CONNECTIONS"
 ```
 
-Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Retain the supplied secret without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. No OIDC selection means local-only access with neither OIDC configuration file nor provider dependency. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
+Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Retain the supplied secret without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. On empty native state, omitting OIDC keeps local-only access and adds no identity-provider dependency. Omitting it later does not delete or disable preserved native sources or account links. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
 
 For backup, supply a dedicated initialized HTTPS Restic repository and independently retained scoped inputs. [Restic's handoff](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) supplies compatible files; an external service is sufficient:
 
@@ -485,7 +485,9 @@ When OIDC is selected, startup reads the configuration and inspects retained nat
 
 A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving rather than adding another source or overwriting native decisions. Correct the retained inputs or resolve the conflict under native administration, render configuration again when inputs changed, then use an ordinary [Restart](#restart). Failed native registration is retried on normal startup after correction; do not delete lifecycle markers. Forgejo 17.0.1's [native OAuth commands](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/cmd/admin_auth_oauth.go) use [source persistence](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/models/auth/source.go) that attempts row deletion after registration failure and rollback after update failure. Those cleanup attempts can themselves fail: the worker verifies resulting state before permitting subsequent actions. Uncertain native mutation remains unavailable until its state is established.
 
-Keep tested local-administrator access for provider outages. Native startup can retain an existing source when discovery is unavailable: [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs individual provider-registration errors without failing startup. Local login and Git remain available, but OIDC login does not. After provider recovery, retry fresh login: [the native sign-in handler](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/routers/web/auth/oauth.go) reloads an unavailable provider and retries authorization; no package reconciliation or mandatory application restart is needed. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
+Keep tested local-administrator access for provider outages. [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs returned provider-registration errors without failing startup. When discovery returns a connection, TLS or HTTP error, local login and Git can reach readiness while OIDC is unavailable. A stalled discovery request can instead block native startup: [Goth's default-client fallback](https://github.com/markbates/goth/blob/v1.82.0/provider.go) has no overall request timeout, so this profile does not promise bounded restart availability during arbitrary identity-provider/network hangs.
+
+After provider recovery, retry fresh login: [the native sign-in handler](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/routers/web/auth/oauth.go) reloads an unavailable provider and retries authorization; no package reconciliation or mandatory application restart is needed. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
 
 After installation, restore or rotation, verify fresh browser authorization-code login, the expected account and permissions, reviewed MFA behavior, logout and another login. Automatic account linking is disabled; matching unverified email is not identity. Native registration initializes discovery, not a user's token exchange: an incorrect client secret can pass registration and Ready but fail login. Correct that supplied credential through the same secret-update path, never by recreating the source.
 
@@ -862,6 +864,8 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
+For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before certificate-dependent waits and useful-login acceptance. Certificate Ready does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
+
 ### Reconstruct and accept
 
 Run [Create the application once](#create-the-application-once) in the selected target context. This explicitly selects new running intent without inspecting or adopting a predecessor. Then install:
@@ -883,6 +887,15 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/targe
 curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
   --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
 ```
+
+If managed-certificate readiness times out while the native application is Ready, inspect the native HTTP-01 boundary before retrying:
+
+```bash
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get challenges.acme.cert-manager.io \
+  -o custom-columns='NAME:.metadata.name,STATE:.status.state,REASON:.status.reason'
+```
+
+A self-check 404 after moving a hostname can mean that the target resolver still selects the former address; the cluster/DNS operator must establish the actual cause. Let confirmed stale DNS expire rather than bypass it. After correcting that prerequisite, repeat the certificate wait and remaining acceptance checks above, not application creation, reconstruction or credential generation. Keep private application access closed throughout.
 
 Inspect native preparation logs, selected repository/snapshot and operation result. Require the authorized final point, intended native version and independent PVC UIDs/backing volumes. Native preparation restores the captured version, flushes native queue state and performs the supported forward migration. An empty initialization is not recovery of expected history; lookup/integrity failure does not permit it.
 
