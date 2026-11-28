@@ -10,7 +10,7 @@ New deployment: follow the recipe below. Existing deployment: [resume access](#r
 
 ## Supported profile and release
 
-This procedure selects prerelease **[0.3.0-dev.4](https://github.com/bartlapp/bartl-forgejo/releases/tag/v0.3.0-dev.4)** for Linux amd64, Kubernetes 1.30+, one SQLite process and native Forgejo 16.0.7 or 17.0.1. Its release record owns artifact identities, qualification results and version-specific limits. The supported forward upgrade is **replacement from 16.0.7 to 17.0.1**. Existing and restored data enter the same native preparation and migration path; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
+This procedure supports Linux amd64, Kubernetes 1.30+, one SQLite process and the selected package's native Forgejo default. Its release record owns artifact identities, qualification results, supported native data transitions and version-specific limits. The maintained package supports native 16.0.7-to-17.0.1 replacement; this is a supported data transition, not a requirement to install an older native release first. Existing and restored data enter the same native preparation and migration path; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
 
 Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik, cert-manager and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
 
@@ -20,7 +20,7 @@ Use direnv-hooked Bash and the prepared cluster directory. Equivalent external c
 cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1"
 ```
 
-At the next prompt, acquire the explicitly selected prerelease. Unversioned acquisition still selects the older stable interface. Package and native Forgejo versions remain separate selections:
+At the next prompt, resolve the latest stable chart once. Retain that resolved version for the deployment; resumption and recovery do not select latest again. Package and native Forgejo versions remain separate:
 
 ```bash
 set -euo pipefail
@@ -28,12 +28,12 @@ umask 077
 kubectl --context "$KUBE_CONTEXT" get nodes,storageclass
 mkdir -p "$WORK_DIR/packages"
 CHART_STAGE=$(mktemp -d "$WORK_DIR/packages/.forgejo.XXXXXX")
-helm pull oci://ghcr.io/bartlapp/bartl-forgejo --version 0.3.0-dev.4 --untar --untardir "$CHART_STAGE"
+helm pull oci://ghcr.io/bartlapp/bartl-forgejo --untar --untardir "$CHART_STAGE"
 export PACKAGE_VERSION
 PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-forgejo" | yq -er '.version')
 ```
 
-These procedures require `forgejo.bartl.sh/v1alpha2`; the older replica-through-Helm interface requires its [version-bound instructions](https://github.com/bartlapp/bartl-forgejo/blob/v0.2.3/README.md). There is no migration or adoption of old application resources. Use a separate target cluster if an existing cluster-wide CRD/controller cannot safely coexist with this API.
+**Delivery prerequisite:** these procedures require `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running`. The [latest stable release](https://github.com/bartlapp/bartl-forgejo/releases/latest) currently resolves to [0.2.3](https://github.com/bartlapp/bartl-forgejo/releases/tag/v0.2.3), which supplies `v1alpha1` and Helm-owned `spec.replicas`. A stable release of the maintained interface must be published before this ordinary latest-stable installation or upgrade can proceed; stop before configuring a deployment if acquisition still supplies the older interface. Do not silently select a prerelease or change the runtime to bypass this prerequisite. There is no migration or adoption of old application resources. Use a separate target cluster if an existing cluster-wide CRD/controller cannot safely coexist with this API.
 
 The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing/SSH host-key records independently of the covered failure domain. Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
 
@@ -78,7 +78,7 @@ cd "$DEPLOYMENT_DIR"
 }
 ```
 
-Wait for the next prompt: the selector loads the recorded deployment and chart path. The service defaults to native 17.0.1 and a hostname derived from `dns.root`. Set optional hostname, native version, claim, SSH/TLS or dependency choices before rendering:
+Wait for the next prompt: the selector loads the recorded deployment and chart path. Use the selected chart's native default and a hostname derived from `dns.root`. Set optional hostname, claim, SSH/TLS or dependency choices before rendering; native-version overrides belong only to a deliberate supported transition:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -565,6 +565,8 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
+Keep the recorded package and native-version selections unchanged throughout resumption and recovery. Resolving latest stable belongs to a new installation or a deliberate replacement upgrade, never a retry of an operation already in progress.
+
 Do not generate identity/bootstrap keys, recreate claims or re-register OIDC to resume. For native auth inspection after resumption, render nonsecret configuration from the same selected chart/deployment first; it does not change an authentication source.
 
 Continue with the selected operation.
@@ -664,17 +666,32 @@ Verify the installation's useful HTTP/SSH behavior. Retained-state restart does 
 
 ## Replacement upgrade and promotion
 
-Use this sequence for same-release reconstruction or supported native 16.0.7 → 17.0.1 replacement. Supply the verified package, independent empty state/staging claims, retained native identity, usable repository/reader access, and an authorized final point. Source and target share VALUES and logical instance but have separate deployment intent and storage.
+Use this sequence for same-release reconstruction or a native transition supported by the selected replacement package. Supply the verified package, independent empty state/staging claims, retained native identity, usable repository/reader access, and an authorized final point. Source and target share VALUES and logical instance but have separate deployment intent and storage.
 
 Arrange the interruption/data-loss boundary first. The environment must restrict target **HTTP and SSH** to acceptance operators without alternate-route bypass. No production effects or ordinary writes are allowed during validation. This package has no cross-provider fencing; if predecessor authority cannot be withdrawn, do not promote. DNS changes alone are insufficient.
 
-Before interrupting the source, obtain the explicitly selected released replacement chart. Reuse a matching package entry; select an unused key only for a different artifact. This does not change the source package or native version:
+Before interrupting the source, choose `upgrade` for a deliberate replacement using latest stable, or `recovery` to reuse the source's recorded package and effective native version. Start with the source's retained context and [prepare its recorded chart](#prepare-a-chart-backed-operation). Reuse a matching package entry; select an unused key only for a different artifact. This does not change the source selection. Once the target is recorded, resume that target rather than repeating acquisition:
 
 ```bash
 export TARGET_PACKAGE=forgejo-replacement
+export TARGET_OPERATION=upgrade
 mkdir -p "$WORK_DIR/packages"
 TARGET_STAGE=$(mktemp -d "$WORK_DIR/packages/.forgejo.XXXXXX")
-helm pull oci://ghcr.io/bartlapp/bartl-forgejo --version 0.3.0-dev.4 --untar --untardir "$TARGET_STAGE"
+case "$TARGET_OPERATION" in
+  upgrade)
+    helm pull oci://ghcr.io/bartlapp/bartl-forgejo --untar --untardir "$TARGET_STAGE"
+    TARGET_VERSION=$(helm show chart "$TARGET_STAGE/bartl-forgejo" | yq -er '.appVersion')
+    ;;
+  recovery)
+    helm pull "$CHART_REF" --version "$PACKAGE_VERSION" --untar --untardir "$TARGET_STAGE"
+    export SOURCE_DEFAULT_VERSION
+    SOURCE_DEFAULT_VERSION=$(helm show chart "$CHART" | yq -er '.appVersion')
+    TARGET_VERSION=$(yq -er '.operations.deployments[strenv(DEPLOYMENT)].version //
+      .services[strenv(INSTANCE)].version // strenv(SOURCE_DEFAULT_VERSION)' "$VALUES")
+    ;;
+  *) printf 'Choose upgrade or recovery\n' >&2; exit 1 ;;
+esac
+export TARGET_VERSION
 export TARGET_PACKAGE_VERSION
 TARGET_PACKAGE_VERSION=$(helm show chart "$TARGET_STAGE/bartl-forgejo" | yq -er '.version')
 MATCHING_PACKAGE=$(yq -o=json '.packages // {}' "$VALUES" |
@@ -742,14 +759,13 @@ For an already retired/lost source, skip source API calls and select `SOURCE_DEP
 
 ### Prepare the replacement
 
-Choose an unused target deployment, an existing supplied cluster and a fresh namespace. TARGET_VERSION is the genuine choice: retain the source version for same-release recovery or select 17.0.1 for the supported forward transition. Retain a separate package key if adopting another chart; never overwrite the source package selection.
+Choose an unused target deployment, an existing supplied cluster and a fresh namespace. Acquisition above has resolved TARGET_VERSION from the new chart's default for an upgrade or the retained source selection for recovery. Do not select an old native version merely to exercise a transition. Retain a separate package key if adopting another chart; never overwrite the source package selection.
 
 ```bash
 {
 export DEPLOYMENT=forgejo-replacement
 export TARGET_CLUSTER=cluster-2
 export TARGET_NAMESPACE=forgejo-green
-export TARGET_VERSION=17.0.1
 export SOURCE_DEPLOYMENT SOURCE_DIR SOURCE_HOST
 INSTANCE=$(yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
 export INSTANCE

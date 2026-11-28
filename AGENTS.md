@@ -51,13 +51,15 @@ Verify the remote manifest against `image.digest`. Retain the unchanged chart ar
 
 ## Standalone candidate qualification
 
+Ordinary new installations and deliberate replacement upgrades resolve Helm's latest stable chart once; resume, retry and recovery retain recorded package and native-version selections. The README owns the stable-interface delivery prerequisite. Do not make a prerelease or an artificial older native selection the ordinary default. Exact candidate archives and pinned native/dependency versions below are qualification inputs, not selections for ordinary operation.
+
 Exercise the README in an operator environment without company repositories or private orchestration, using supplied cluster access, compatible external dependencies and independently retained inputs. Before publication, supply the exact archive as `BARTL_FORGEJO_CHART`. In first-installation acquisition, replace only the `helm pull` command with:
 
 ```bash
 tar -xzf "$BARTL_FORGEJO_CHART" -C "$CHART_STAGE"
 ```
 
-For replacement acquisition, use the same archive with `-C "$TARGET_STAGE"` instead. Keep version detection, package-entry selection and all subsequent README operations unchanged. This tests supplied candidate bytes, not public registry acquisition; verify the latter separately after publication without rebuilding.
+For replacement qualification, choose the README's `upgrade` branch and replace its `helm pull` command with extraction of the same archive using `-C "$TARGET_STAGE"` instead. Keep version detection, package-entry selection and all subsequent README operations unchanged. Recovery qualification retains the recorded package selection. This tests supplied candidate bytes, not public registry acquisition; verify the latter separately after publication without rebuilding.
 
 ## Maintainer qualification
 
