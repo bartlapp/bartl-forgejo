@@ -471,10 +471,13 @@ if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS"
 fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get service forgejo-ssh -o wide
-curl --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
+curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
+  --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
 ```
 
 Require current-generation Ready and the intended native version, trusted HTTPS and actual SSH reachability. Verify the installation's agreed useful behavior through its real endpoints: authenticated clone/push and the LFS, collaboration, artifact and permission features actually used. Check retained SSH host identity. LFS returns absolute object URLs, so use the real configured hostname, not client-side URL rewriting. The broad synthetic feature matrix belongs to package qualification; a successful Helm invocation alone is not acceptance.
+
+The bounded HTTPS check also waits for ingress to observe the issued certificate; Certificate Ready alone does not prove that handoff. Every attempt verifies trust and hostname. A persistent failure stops acceptance.
 
 ### Verify package-owned OIDC startup
 
@@ -482,9 +485,9 @@ When OIDC is selected, startup reads the configuration and inspects retained nat
 
 A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving rather than adding another source or overwriting native decisions. Correct the retained inputs or resolve the conflict under native administration, render configuration again when inputs changed, then use an ordinary [Restart](#restart). Failed native registration is retried on normal startup after correction; do not delete lifecycle markers. Forgejo 17.0.1's [native OAuth commands](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/cmd/admin_auth_oauth.go) use [source persistence](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/models/auth/source.go) that attempts row deletion after registration failure and rollback after update failure. Those cleanup attempts can themselves fail: the worker verifies resulting state before permitting subsequent actions. Uncertain native mutation remains unavailable until its state is established.
 
-Keep tested local-administrator access for provider outages. Native startup can retain an existing source when discovery is unavailable: [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs individual provider-registration errors without failing startup. Local login and Git remain available, but OIDC login does not. If native startup could not load the provider during that outage, restart Forgejo after provider recovery to load it. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
+Keep tested local-administrator access for provider outages. Native startup can retain an existing source when discovery is unavailable: [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs individual provider-registration errors without failing startup. Local login and Git remain available, but OIDC login does not. After provider recovery, retry fresh login: [the native sign-in handler](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/routers/web/auth/oauth.go) reloads an unavailable provider and retries authorization; no package reconciliation or mandatory application restart is needed. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
 
-After installation, restore or rotation, verify fresh browser authorization-code login, the expected account and permissions, reviewed MFA behavior, logout and another login. Automatic account linking is disabled; matching unverified email is not identity. Ready or successful registration alone does not establish working OIDC.
+After installation, restore or rotation, verify fresh browser authorization-code login, the expected account and permissions, reviewed MFA behavior, logout and another login. Automatic account linking is disabled; matching unverified email is not identity. Native registration initializes discovery, not a user's token exchange: an incorrect client secret can pass registration and Ready but fail login. Correct that supplied credential through the same secret-update path, never by recreating the source.
 
 ### Rotate the OIDC client secret
 
@@ -877,7 +880,8 @@ fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json > "$INSTALL_DIR/recovery-result.json"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,service
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/target-pvc.json"
-curl --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
+curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
+  --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
 ```
 
 Inspect native preparation logs, selected repository/snapshot and operation result. Require the authorized final point, intended native version and independent PVC UIDs/backing volumes. Native preparation restores the captured version, flushes native queue state and performs the supported forward migration. An empty initialization is not recovery of expected history; lookup/integrity failure does not permit it.
