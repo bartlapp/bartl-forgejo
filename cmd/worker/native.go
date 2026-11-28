@@ -265,6 +265,14 @@ func (w *worker) serve() error {
 	if e = atomicFile(filepath.Join(w.data, "app.ini"), c.bytes(), 0600); e != nil {
 		return e
 	}
+	if e = w.registerOIDC(signals); e != nil {
+		return e
+	}
+	select {
+	case <-signals:
+		return errors.New("startup stopped before serving")
+	default:
+	}
 	return w.serveNative(w.nativeCommand(w.version, filepath.Join(w.data, "app.ini"), "web"), signals, 60*time.Second)
 }
 

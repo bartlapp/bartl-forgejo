@@ -16,8 +16,9 @@
   {{- $_ := set $bindings "bootstrap" (dict "secretName" $service.bootstrapSecret) }}
 {{- end }}
 {{- if $oidcEnabled }}
-  {{- $_ := set $requirements "oidc" (dict "sources" (list "external" "recovered") "keys" (list "clientSecret") "requiredFor" (list "oidcConfiguration")) }}
-  {{- $_ := set $bindings "oidc" (dict "secretName" $service.configurationSecret "storedIn" "nativeAuthenticationSource" "nativeSetup" "forgejo admin auth add-oauth") }}
+  {{- $_ := set (index $requirements "configuration") "keys" (list "app.ini" "oidc.json") }}
+  {{- $_ := set $requirements "oidc" (dict "sources" (list "external" "recovered") "keys" (list "oidc-client-secret") "requiredFor" (list "oidcConfiguration")) }}
+  {{- $_ := set $bindings "oidc" (dict "secretName" $service.configurationSecret "key" "oidc-client-secret") }}
 {{- end }}
 {{- if $requested }}
   {{- range $role, $boundary := dict "backupReader" "recovery" "backupWriter" "capture" }}

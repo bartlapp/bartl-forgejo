@@ -16,7 +16,7 @@ FROM docker.io/library/debian:bookworm-slim
 ARG TARGETARCH=amd64
 RUN test "$TARGETARCH" = amd64 \
  && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git curl bzip2 \
+ && apt-get install -y --no-install-recommends ca-certificates git curl bzip2 sqlite3 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 git \
  && useradd --uid 1000 --gid 1000 --home-dir /data/home --no-create-home --shell /bin/sh git \

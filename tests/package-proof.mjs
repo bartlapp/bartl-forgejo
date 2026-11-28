@@ -350,15 +350,14 @@ async function configureOIDC(e) {
   for (const key of ['providerName', 'clientId', 'clientSecret', 'discoveryURL']) assert.ok(oidc[key], `missing OIDC ${key}`);
   const pods = JSON.parse((await kube(e.slot.namespace, ['get', 'pods', '-o', 'json'])).text).items;
   const serving = pods.find(p => !p.metadata.deletionTimestamp && p.spec.containers.some(c => invocation(c).includes('serve')));
-  assert.ok(serving, 'native serving pod required for supported administration CLI');
-  const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
-  const argv = ['/usr/local/lib/forgejo/16.0.7/forgejo', '--work-path', '/data', '--custom-path', '/data/custom', '--config', '/data/app.ini',
-    'admin', 'auth', 'add-oauth', '--name', oidc.providerName, '--provider', 'openidConnect', '--key', oidc.clientId,
-    '--secret', oidc.clientSecret, '--auto-discover-url', oidc.discoveryURL, '--scopes', 'openid', '--scopes', 'profile', '--scopes', 'email'];
-  // Secret travels only over protected kubectl stdin, never argv or emitted logs.
-  await kube(e.slot.namespace, ['exec', '-i', serving.metadata.name, '--', '/bin/sh', '-s'], {
-    input: `umask 077\nexec env HOME=/data/home USER=git LOGNAME=git ${argv.map(quote).join(' ')}\n`, sensitive: true,
-  });
+  assert.ok(serving, 'serving pod required to inspect package-owned registration');
+  const { text } = await kube(e.slot.namespace, ['exec', serving.metadata.name, '--', 'sqlite3', '-readonly', '-json',
+    '/data/data/forgejo.db', 'SELECT id,name,type,is_active FROM login_source;']);
+  const sources = JSON.parse(text);
+  assert.equal(sources.length, 1, 'package creates exactly one source');
+  assert.equal(sources[0].name, oidc.providerName);
+  assert.equal(sources[0].type, 6);
+  assert.equal(sources[0].is_active, 1);
   await privateWrite(join(work, 'oidc-source.json'), JSON.stringify({ providerName: oidc.providerName, clientId: oidc.clientId, discoveryURL: oidc.discoveryURL, callbackURL: oidc.callbackURL }));
 }
 async function seedPullRequest(e) {

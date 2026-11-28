@@ -162,7 +162,7 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 yq '.oidc.requests[strenv(INSTANCE)]' "$CONNECTIONS"
 ```
 
-Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. Retain its secret without a newline at INSTALL_DIR/protected/oidc-client-secret. No OIDC selection means local-only access. For composed Keycloak use the dedicated section below instead; native Forgejo authentication-source registration follows installation.
+Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Retain the supplied secret without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. No OIDC selection means local-only access with neither OIDC configuration file nor provider dependency. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
 
 For backup, supply a dedicated initialized HTTPS Restic repository and independently retained scoped inputs. [Restic's handoff](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) supplies compatible files; an external service is sufficient:
 
@@ -378,7 +378,7 @@ cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
 printf '%s' /configuration/ca-bundle.pem > "$INSTALL_DIR/protected/client-ca/SSL_CERT_FILE"
 ```
 
-The existing configuration Secret mounts these files read-only at `/configuration`. Its optional `SSL_CERT_FILE` key becomes the native process environment variable, including for `kubectl exec` native `admin auth` commands. The worker explicitly preserves it for Forgejo web/preparation processes and rejects empty, unreadable or malformed supplied bundles before state mutation. An absent key retains the native default environment. Never bypass an untrusted issuer or a wrong TLS hostname.
+The existing configuration Secret mounts these files read-only at `/configuration`. Its optional `SSL_CERT_FILE` key becomes the native process environment variable. The worker preserves it for Forgejo web, preparation and native authentication-source operations and rejects empty, unreadable or malformed supplied bundles before state mutation. An absent key retains the native default environment. Never bypass an untrusted issuer or a wrong TLS hostname.
 
 For [Forgejo 16.0.7](https://codeberg.org/forgejo/forgejo/src/tag/v16.0.7/services/auth/source/oauth2/providers_openid.go) and [17.0.1](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/providers_openid.go), OIDC uses Goth's `openidConnect.New`, not a Forgejo `ROOT_CA_CERTS` app.ini setting. Both pin [Goth 1.82.0](https://github.com/markbates/goth/blob/v1.82.0/providers/openidConnect/openidConnect.go), whose discovery, token and userinfo clients use Go TLS; on Linux, [Go's native root loader](https://github.com/golang/go/blob/go1.26.10/src/crypto/x509/root_unix.go) reads `SSL_CERT_FILE`. Certificate and hostname verification remain enabled. This does not configure browser, workstation, Git or Restic trust.
 
@@ -386,7 +386,7 @@ After changing or removing the supplied trust, recreate the configuration Secret
 
 ### Render configuration
 
-Starting condition: the selected chart and current declarations are available, together with the deployment's retained native identity and any client-CA inputs. For an existing deployment, [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first. Render native configuration and append retained identity keys without printing protected content; this procedure does not generate identity or bootstrap credentials:
+Starting condition: the selected chart and current declarations are available, together with the deployment's retained native identity, any client-CA inputs and, when OIDC is selected, its retained supplied client secret. For an existing deployment, [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first. Use this same recipe for installation, replacement and configuration changes. It does not generate identity, bootstrap credentials or provider secrets:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -401,13 +401,18 @@ yq -er '.configuration[strenv(INSTANCE)].appIni' "$CONFIGURATION" > "$INSTALL_DI
 } >> "$INSTALL_DIR/protected/app.ini"
 CONFIG_SECRET=$(yq -er '.configuration[strenv(INSTANCE)].secretName' "$CONFIGURATION")
 mkdir -p "$INSTALL_DIR/protected/client-ca"
+CONFIG_FILES=(--from-file="app.ini=$INSTALL_DIR/protected/app.ini" --from-file="$INSTALL_DIR/protected/client-ca/")
+if yq -e '.configuration[strenv(INSTANCE)].oidc != null' "$CONFIGURATION" >/dev/null; then
+  yq -er '.configuration[strenv(INSTANCE)].oidc.registration' "$CONFIGURATION" > "$INSTALL_DIR/protected/oidc.json"
+  CONFIG_FILES+=(--from-file="oidc.json=$INSTALL_DIR/protected/oidc.json"
+    --from-file="oidc-client-secret=$INSTALL_DIR/protected/oidc-client-secret")
+fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET" \
-  --from-file="app.ini=$INSTALL_DIR/protected/app.ini" \
-  --from-file="$INSTALL_DIR/protected/client-ca/" --dry-run=client -o yaml |
+  "${CONFIG_FILES[@]}" --dry-run=client -o yaml |
   kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=forgejo-preparation -f -
 ```
 
-Rendering starts from the chart template, not an old app.ini. It supplies native paths, URLs/ports and disabled-effect settings. Retain configuration/identity independently before installation. Backup captures native state and identity/version/integrity metadata; target configuration, TLS and repository credentials remain separate recovery inputs.
+Rendering starts from the chart template, not an old app.ini. It supplies native paths, URLs/ports and disabled-effect settings. Optional `.configuration.<instance>.oidc.registration` is a JSON string containing `name`, `clientId` and `discoveryUrl`; it becomes `oidc.json`, alongside the raw supplied `oidc-client-secret`, in the existing configuration Secret. Without an OIDC selection neither file is included. Retain configuration/identity independently before installation. Backup captures native state, the owned OIDC source receipt and identity/version/integrity metadata; target configuration, TLS and repository credentials remain separate recovery inputs.
 
 Retain `protected/identity/` and `repository/{reader,writer}` with the logical instance across replacements. Preserve supplied `protected/client-ca/` inputs initially; the target deployment's approved trust policy may differ without changing instance identity. Bootstrap credentials are for first initialization, not resetting restored users. Retain the OIDC client secret and provider binding independently; Keycloak administrator credentials are preparation-only. `protected/app.ini` is regenerated from retained configuration and identity. Externally supplied `tls/` files belong to the target deployment. Keep all plaintext inputs outside Git.
 
@@ -471,53 +476,40 @@ curl --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
 
 Require current-generation Ready and the intended native version, trusted HTTPS and actual SSH reachability. Verify the installation's agreed useful behavior through its real endpoints: authenticated clone/push and the LFS, collaboration, artifact and permission features actually used. Check retained SSH host identity. LFS returns absolute object URLs, so use the real configured hostname, not client-side URL rewriting. The broad synthetic feature matrix belongs to package qualification; a successful Helm invocation alone is not acceptance.
 
-### Register Forgejo's native authentication source
+### Verify package-owned OIDC startup
 
-For selected OIDC, configuration rendering declares native OAuth arguments, discovery URL and callback but does not mutate Forgejo's database. Native authentication-source registration remains manual application-specific setup; the package does not automate it. After successful installation, read those declarations and inspect native auth sources. When returning in another session, load retained context and [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first:
+When OIDC is selected, startup reads the configuration and inspects retained native auth state before opening web access. It creates an absent source through Forgejo's native procedure only when no previous owned source receipt exists. Without a receipt, an existing or restored source is reused only if it is active OAuth2 with provider `openidConnect` and exactly matches the selected source name, client ID, discovery URL, supplied secret and default scopes (`openid`, `profile`, `email`). A mismatch is refused. A matching source is not modified; the package retains its source-ID/configuration receipt. Capture and restore preserve that receipt, the native source, account links and policy fields; unchanged input does not update the source.
 
-The commands run in the serving container, so they inherit its optional native `SSL_CERT_FILE` environment without a second CA flag. Use the ready, restarted Pod after trust changes; do not use an old Pod or a workstation binary with different roots.
+A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving rather than adding another source or overwriting native decisions. Correct the retained inputs or resolve the conflict under native administration, render configuration again when inputs changed, then use an ordinary [Restart](#restart). Failed native registration is retried on normal startup after correction; do not delete lifecycle markers. Forgejo 17.0.1's [native OAuth commands](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/cmd/admin_auth_oauth.go) use [source persistence](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/models/auth/source.go) that attempts row deletion after registration failure and rollback after update failure. Those cleanup attempts can themselves fail: the worker verifies resulting state before permitting subsequent actions. Uncertain native mutation remains unavailable until its state is established.
 
-```bash
-CONFIGURATION="$INSTALL_DIR/forgejo-configuration.yaml"
-helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" \
-  --set-string renderMode=configuration --show-only templates/configuration.yaml > "$CONFIGURATION"
-NAME=$(yq -er '.configuration[strenv(INSTANCE)].oidc.name' "$CONFIGURATION")
-CLIENT=$(yq -er '.configuration[strenv(INSTANCE)].oidc.clientId' "$CONFIGURATION")
-DISCOVERY=$(yq -er '.configuration[strenv(INSTANCE)].oidc.discoveryUrl' "$CONFIGURATION")
-NATIVE_VERSION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jsonpath='{.spec.version}')
-BIN="/usr/local/lib/forgejo/$NATIVE_VERSION/forgejo"
-POD=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods \
-  -l app.kubernetes.io/name=forgejo,forgejo.bartl.sh/role=app -o json |
-  jq -er '[.items[] | select(.status.phase == "Running")] | if length == 1 then .[0].metadata.name else error("Expected one serving pod") end')
-kubectl --context "$KUBE_CONTEXT" -n "$NS" exec "$POD" -c forgejo -- \
-  "$BIN" --work-path /data --custom-path /data/custom --config /data/app.ini admin auth list
-```
+Keep tested local-administrator access for provider outages. Native startup can retain an existing source when discovery is unavailable: [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs individual provider-registration errors without failing startup. Local login and Git remain available, but OIDC login does not. If native startup could not load the provider during that outage, restart Forgejo after provider recovery to load it. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
 
-For an absent source with this name, create it once. The retained secret travels through protected stdin, not local command arguments:
+After installation, restore or rotation, verify fresh browser authorization-code login, the expected account and permissions, reviewed MFA behavior, logout and another login. Automatic account linking is disabled; matching unverified email is not identity. Ready or successful registration alone does not establish working OIDC.
+
+### Rotate the OIDC client secret
+
+Starting condition: the same source name, issuer and client ID remain selected, publication is complete and no capture/native work is executing. Coordinate rotation through the provider's native administration procedure and agree the login interruption if it cannot overlap secrets. Retain the new supplied raw secret without a newline; this operation changes neither the provider/client identity nor account linking. Changing source name, issuer or client ID is an identity migration, not a supported secret rotation.
+
+In the [retained deployment context](#load-retained-context), select the supplied new secret file once and retain it at the existing input path:
 
 ```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" exec -i "$POD" -c forgejo -- /bin/sh -c '
-  SECRET=$(cat)
-  exec "$1" --work-path /data --custom-path /data/custom --config /data/app.ini admin auth add-oauth \
-    --name "$2" --provider openidConnect --key "$3" --secret "$SECRET" \
-    --auto-discover-url "$4" --scopes openid --scopes profile --scopes email
-' sh "$BIN" "$NAME" "$CLIENT" "$DISCOVERY" < "$INSTALL_DIR/protected/oidc-client-secret"
+NEW_OIDC_CLIENT_SECRET=/absolute/path/to/supplied/new-client-secret
+cp "$NEW_OIDC_CLIENT_SECRET" "$INSTALL_DIR/protected/oidc-client-secret"
 ```
 
-For a deliberately approved update to an existing unique source, select its ID from native auth list and update that source instead. Do not run add-oauth again or overwrite restored native account-linking decisions:
+Preserve the new input in the installation's independently usable protected custody. [Prepare the chart-backed operation](#prepare-a-chart-backed-operation), then run [Render configuration](#render-configuration) in this same shell. Apply the secret to a running deployment without starting an intentionally stopped one:
 
 ```bash
-AUTH_ID=REPLACE_WITH_INSPECTED_SOURCE_ID
-kubectl --context "$KUBE_CONTEXT" -n "$NS" exec -i "$POD" -c forgejo -- /bin/sh -c '
-  SECRET=$(cat)
-  exec "$1" --work-path /data --custom-path /data/custom --config /data/app.ini admin auth update-oauth \
-    --id "$5" --name "$2" --provider openidConnect --key "$3" --secret "$SECRET" \
-    --auto-discover-url "$4" --scopes openid --scopes profile --scopes email
-' sh "$BIN" "$NAME" "$CLIENT" "$DISCOVERY" "$AUTH_ID" < "$INSTALL_DIR/protected/oidc-client-secret"
+RUNNING=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json |
+  jq -er '.spec.running | tostring')
+if [ "$RUNNING" = true ]; then
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/forgejo
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/forgejo --timeout=10m
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=30m
+fi
 ```
 
-Native auth records survive capture; independently retain their provider/client. Keep tested local-admin access for identity outages. Verify fresh browser authorization-code login, reviewed MFA/account behavior, logout and another login. Automatic account linking is disabled; unverified matching email is not identity.
+At startup the package updates only the secret of the retained source, and only when its current managed configuration matches the last applied fingerprint. Before the native update it records the exact intended outcome. After an interrupted rotation, normal startup accepts only the unchanged prior configuration or that exact recorded outcome on the same source ID and binding, with the same intended secret; any other managed-field drift is a conflict, not permission to overwrite. Native policy fields and account links remain unchanged. An already-stopped instance applies the new input on its next explicit [Start](#start). Once running, complete the [fresh-login and account checks](#verify-package-owned-oidc-startup). If update fails, keep serving unavailable, correct provider/inputs and retry normal startup; never clear lifecycle markers or create a replacement source.
 
 ## Resume an existing deployment
 
@@ -570,7 +562,7 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 
 Keep the recorded package and native-version selections unchanged when resuming an existing deployment or prepared recovery target. Resolve latest stable for a new target, never midway through an operation.
 
-Do not generate identity/bootstrap keys, recreate claims or re-register OIDC to resume. For native auth inspection after resumption, render nonsecret configuration from the same selected chart/deployment first; it does not change an authentication source.
+Do not generate identity/bootstrap keys, recreate claims or manually register OIDC to resume. Normal startup verifies the retained source against the supplied configuration without rewriting unchanged native records.
 
 Continue with the selected operation.
 
@@ -658,7 +650,7 @@ Verify useful HTTP/SSH behavior without backup access. Failed initialization, re
 
 ### Restart
 
-Load [retained context](#load-retained-context) only. For an ordinary restart of a running deployment with no executing capture or failed transition:
+Load [retained context](#load-retained-context) only. For an ordinary restart of a deployment with running intent and no executing capture or failed initialization, reconstruction or migration, use the commands below. They also retry a corrected OIDC startup refusal; that refusal does not require clearing lifecycle markers:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/forgejo
@@ -845,23 +837,9 @@ for pair in reader:backupReader writer:backupWriter; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
     --from-file="$INSTALL_DIR/repository/$directory/"
 done
-helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" \
-  --set-string renderMode=configuration --show-only templates/configuration.yaml > "$INSTALL_DIR/forgejo-configuration.yaml"
-CONFIGURATION="$INSTALL_DIR/forgejo-configuration.yaml"
-yq -er '.configuration[strenv(INSTANCE)].appIni' "$CONFIGURATION" > "$INSTALL_DIR/protected/app.ini"
-{
-  printf '\n[security]\nSECRET_KEY = %s\nINTERNAL_TOKEN = %s\n' \
-    "$(cat "$INSTALL_DIR/protected/identity/SECRET_KEY")" "$(cat "$INSTALL_DIR/protected/identity/INTERNAL_TOKEN")"
-  printf '\n[server]\nLFS_JWT_SECRET = %s\n' "$(cat "$INSTALL_DIR/protected/identity/LFS_JWT_SECRET")"
-} >> "$INSTALL_DIR/protected/app.ini"
-CONFIG_SECRET=$(yq -er '.configuration[strenv(INSTANCE)].secretName' "$CONFIGURATION")
-mkdir -p "$INSTALL_DIR/protected/client-ca"
-kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET" \
-  --from-file="app.ini=$INSTALL_DIR/protected/app.ini" \
-  --from-file="$INSTALL_DIR/protected/client-ca/" --dry-run=client -o yaml |
-  kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=forgejo-preparation -f -
 ```
+
+Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
 
 For external TLS only, supply the target certificate/key and retain external ownership:
 
@@ -986,22 +964,11 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" \
-  --set-string renderMode=configuration --show-only templates/configuration.yaml > "$INSTALL_DIR/forgejo-configuration.yaml"
-CONFIGURATION="$INSTALL_DIR/forgejo-configuration.yaml"
-yq -er '.configuration[strenv(INSTANCE)].appIni' "$CONFIGURATION" > "$INSTALL_DIR/protected/app.ini"
-{
-  printf '\n[security]\nSECRET_KEY = %s\nINTERNAL_TOKEN = %s\n' \
-    "$(cat "$INSTALL_DIR/protected/identity/SECRET_KEY")" "$(cat "$INSTALL_DIR/protected/identity/INTERNAL_TOKEN")"
-  printf '\n[server]\nLFS_JWT_SECRET = %s\n' "$(cat "$INSTALL_DIR/protected/identity/LFS_JWT_SECRET")"
-} >> "$INSTALL_DIR/protected/app.ini"
-CONFIG_SECRET=$(yq -er '.configuration[strenv(INSTANCE)].secretName' "$CONFIGURATION")
-mkdir -p "$INSTALL_DIR/protected/client-ca"
-kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET" \
-  --from-file="app.ini=$INSTALL_DIR/protected/app.ini" \
-  --from-file="$INSTALL_DIR/protected/client-ca/" --dry-run=client -o yaml |
-  kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=forgejo-preparation -f -
+```
+
+Run [Render configuration](#render-configuration) in this same shell, preserving the selected provider/client and retained client secret. Then apply the endpoint change:
+
+```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=30m
@@ -1046,7 +1013,7 @@ Never uninstall first, bypass finalizers or issue a Helm upgrade between CR dele
 
 ### Reinstall retained state
 
-For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once) to explicitly select the new CR's running intent; do not recreate storage or credentials. Then:
+For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and the selected OIDC client secret, then repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once) to explicitly select the new CR's running intent; do not recreate storage or credentials. Then:
 
 ```bash
 helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
@@ -1063,7 +1030,7 @@ Verify retained native identity/content, agreed useful behavior and new work, th
 
 Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, reader/writer/admin role boundaries, HTTPS/SSH routing/host-key records, identity dependencies, monitoring/retention responsibility and these procedures. Recovery inputs must be usable without the lost cluster or its Keycloak.
 
-The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OAuth arguments; protected identity remains external. Refresh resolved bindings after provider changes.
+The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OIDC registration JSON; protected identity and the supplied client secret remain external inputs. Refresh resolved bindings after provider changes.
 
 [Maintainer procedures](AGENTS.md#build-and-publication-identity) own build/publication and additional qualification instructions. [Release records](https://github.com/bartlapp/bartl-forgejo/releases) own exact artifact evidence and consequential qualification limits; composed-run evidence belongs to the [integration record](https://github.com/bartlapp/bartl-app/blob/main/docs/reference-installation/README.md#qualification).
 

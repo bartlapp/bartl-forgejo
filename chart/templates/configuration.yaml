@@ -92,21 +92,6 @@ configuration:
       scopes: [openid, profile, email]
       autoDiscover: true
       clientSecretRequired: true
-      nativeSetup: forgejo admin auth add-oauth
-      arguments:
-        - --name
-        - {{ $oidc.name | quote }}
-        - --provider
-        - openidConnect
-        - --key
-        - {{ $oidc.clientId | quote }}
-        - --auto-discover-url
-        - {{ printf "%s/.well-known/openid-configuration" (trimSuffix "/" $oidc.issuer) | quote }}
-        - --scopes
-        - openid
-        - --scopes
-        - profile
-        - --scopes
-        - email
+      registration: {{ dict "name" $oidc.name "clientId" $oidc.clientId "discoveryUrl" (printf "%s/.well-known/openid-configuration" (trimSuffix "/" $oidc.issuer)) | toJson | quote }}
     {{- end }}
 {{- end }}

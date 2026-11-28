@@ -63,6 +63,11 @@ check('nonsecret native configuration owns every supported path and disabled eff
   for (const key of ['SECRET_KEY =', 'INTERNAL_TOKEN =', 'LFS_JWT_SECRET =']) assert.equal(config.appIni.includes(key), false);
   assert.deepEqual(config.retainedIdentity, {security: ['SECRET_KEY', 'INTERNAL_TOKEN'], server: ['LFS_JWT_SECRET']});
   assert.deepEqual(config.optionalClientCA, {environmentKey: 'SSL_CERT_FILE', bundleKey: 'ca-bundle.pem', bundlePath: '/configuration/ca-bundle.pem'});
+  assert.equal(config.oidc, undefined);
+  const credentials = declaration(base()).credentials;
+  assert.deepEqual(credentials.requirements.forgejo.configuration.keys, ['app.ini']);
+  assert.equal(credentials.requirements.forgejo.oidc, undefined);
+  assert.equal(credentials.bindings.forgejo.oidc, undefined);
 });
 check('offline unresolved declarations require no dependencies or deployment resources', () => {
   const v = base(); service(v).identityProvider = 'accounts'; service(v).backup = {endpoint: 'archive'};
@@ -72,11 +77,25 @@ check('offline unresolved declarations require no dependencies or deployment res
   assert.deepEqual(d.credentials.requirements.forgejo.backupReader.keys, ['password', 'username', 'restPassword']);
   rejects(v); rejects(v, {mode: 'configuration'});
 });
-check('standalone OIDC and composed matching binding own native setup inputs', () => {
-  const v = base(); service(v).oidc = {issuer: 'https://login.example/realms/external', name: 'external', clientId: 'git'};
-  let config = configuration(v).oidc; assert.equal(config.discoveryUrl, 'https://login.example/realms/external/.well-known/openid-configuration'); assert.equal(config.callbackUrl, 'https://forgejo.acme.example/user/oauth2/external/callback'); assert.equal(config.clientId, 'git'); assert.equal(config.clientSecretRequired, true); spec(v);
+check('standalone OIDC and composed matching binding supply package registration', () => {
+  const v = base(); service(v).oidc = {issuer: 'https://login.example/realms/external/', name: 'external', clientId: 'git'};
+  let config = configuration(v).oidc;
+  assert.deepEqual(JSON.parse(config.registration), {name: 'external', clientId: 'git', discoveryUrl: 'https://login.example/realms/external/.well-known/openid-configuration'});
+  assert.equal(config.callbackUrl, 'https://forgejo.acme.example/user/oauth2/external/callback');
+  assert.equal(config.clientSecretRequired, true);
+  assert.equal(config.nativeSetup, undefined); assert.equal(config.arguments, undefined);
+  let credentials = declaration(v).credentials;
+  assert.deepEqual(credentials.requirements.forgejo.configuration.keys, ['app.ini', 'oidc.json']);
+  assert.deepEqual(credentials.requirements.forgejo.oidc.keys, ['oidc-client-secret']);
+  assert.deepEqual(credentials.bindings.forgejo.oidc, {secretName: 'forgejo-configuration', key: 'oidc-client-secret'});
+  assert.equal(docs(v).some(d => d.kind === 'Secret'), false);
   delete service(v).oidc; service(v).identityProvider = 'accounts'; v.resolved = {oidc: {bindings: {forgejo: {provider: 'accounts', issuer: 'https://login.example/realms/acme'}}}};
-  config = configuration(v).oidc; assert.equal(config.clientId, 'forgejo'); assert.equal(config.name, 'keycloak'); spec(v);
+  config = configuration(v).oidc;
+  assert.deepEqual(JSON.parse(config.registration), {name: 'keycloak', clientId: 'forgejo', discoveryUrl: 'https://login.example/realms/acme/.well-known/openid-configuration'});
+  credentials = declaration(v).credentials;
+  assert.deepEqual(credentials.requirements.forgejo.oidc.keys, ['oidc-client-secret']);
+  assert.deepEqual(credentials.bindings.forgejo.oidc, {secretName: 'forgejo-configuration', key: 'oidc-client-secret'});
+  assert.equal(docs(v).some(d => d.kind === 'Secret'), false);
   v.resolved.oidc.bindings.forgejo.provider = 'wrong'; rejects(v); rejects(v, {mode: 'configuration'});
   v.resolved.oidc.bindings.forgejo.provider = 'accounts'; v.resolved.oidc.bindings.forgejo.clientId = 'wrong'; rejects(v);
 });

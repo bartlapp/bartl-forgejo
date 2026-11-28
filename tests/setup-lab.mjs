@@ -195,7 +195,13 @@ async function nativeConfiguration(namespace, valuesPath, identity) {
     '--set-string', 'renderMode=configuration', '--show-only', 'templates/configuration.yaml']);
   const decoded = await command('yq', ['-o=json', '.configuration.forgejo'], rendered.out);
   const configuration = JSON.parse(decoded.out);
-  return `${configuration.appIni}\n[security]\nSECRET_KEY = ${identity.secret}\nINTERNAL_TOKEN = ${identity.internal}\n[server]\nLFS_JWT_SECRET = ${identity.lfs}\n[service]\nREQUIRE_SIGNIN_VIEW = true\n`;
+  return {
+    'app.ini': `${configuration.appIni}\n[security]\nSECRET_KEY = ${identity.secret}\nINTERNAL_TOKEN = ${identity.internal}\n[server]\nLFS_JWT_SECRET = ${identity.lfs}\n[service]\nREQUIRE_SIGNIN_VIEW = true\n`,
+    ...(configuration.oidc ? {
+      'oidc.json': configuration.oidc.registration,
+      'oidc-client-secret': JSON.parse(await readFile(join(root, 'oidc.json'), 'utf8')).clientSecret,
+    } : {}),
+  };
 }
 async function main() {
   if (process.platform !== 'linux' || process.env.BARTL_FORGEJO_LAB !== 'hetzner' || process.env.BARTL_FORGEJO_DISPOSABLE_CLUSTER !== 'yes') throw new Error('Explicit disposable Linux Hetzner opt-in required');
@@ -268,9 +274,9 @@ async function main() {
       ssh: { port: 2222, exposure: 'NodePort', nodePort: 30222 + index } } } };
     await file(join(dir, 'values.json'), JSON.stringify(values, null, 2));
     const config = await nativeConfiguration(namespace, join(dir, 'values.json'), recoveryIdentity);
-    await file(join(dir, 'app.ini'), config);
+    await file(join(dir, 'app.ini'), config['app.ini']);
     await ksecret(namespace, 'forgejo-configuration', {
-      'app.ini': config,
+      ...config,
       ...(clientCA ? { 'ca-bundle.pem': clientCA, SSL_CERT_FILE: '/configuration/ca-bundle.pem' } : {}),
     });
     slots[slot] = { namespace, release: 'forgejo', host: slotHost, url: `https://${slotHost}`,
@@ -283,6 +289,6 @@ async function main() {
       reader: join(root, 'backup/reader.json'), writer: join(root, 'backup/writer.json'), admin: join(root, 'backup/admin.json'), ca: join(root, 'backup/ca.crt') } };
   await file(join(root, 'lab.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ event: 'lab-prepared', configuration: join(root, 'lab.json'), namespaces,
-    forgejoInstalled: false, note: 'Protected values are ready; install the retained digest-pinned chart and configure the native OAuth source during qualification. The chart owns SSH NodePort exposure.' }));
+    forgejoInstalled: false, note: 'Protected values are ready; the retained digest-pinned package registers its native OIDC source before serving. The chart owns SSH NodePort exposure.' }));
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
