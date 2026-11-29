@@ -1093,6 +1093,12 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 
 Verify retained native identity/content, agreed useful behavior and new work, then [capture that work](#capture-and-retry-publication) when backup is configured. Uninstall cannot repair a failed transition or preserve pending publication automatically.
 
+## Native startup coordination
+
+[`nativeCycle`, `prepare` and `serve`](cmd/worker/native.go) currently start an isolated native web process, observe readiness and stop it before the later serving process starts. The isolated cycle supplies a finite transition-completion boundary; bootstrap administrator creation and [package-owned OIDC registration](#verify-package-owned-oidc-startup) must finish before ordinary access.
+
+Whether one native start with external HTTP/SSH withheld can provide the same boundary remains unresolved. Before removing the isolated cycle, compare fresh initialization and supported restored data under startup/migration failure and termination. Require durable failed-transition isolation, preserved identity, correctly ordered bootstrap/OIDC work and automatic access after success. Keep the native old-version queue-flush requirement. No single-start implementation or qualification is claimed; the existing operating procedure remains unchanged.
+
 ## Handover and reference
 
 Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, reader/writer/admin role boundaries, HTTPS/SSH routing/host-key records, identity dependencies, monitoring/retention responsibility and these procedures. Recovery inputs must be usable without the lost cluster or its Keycloak.
