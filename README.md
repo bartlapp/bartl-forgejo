@@ -1097,7 +1097,9 @@ Verify retained native identity/content, agreed useful behavior and new work, th
 
 [`nativeCycle`, `prepare` and `serve`](cmd/worker/native.go) currently start an isolated native web process, observe readiness and stop it before the later serving process starts. The isolated cycle supplies a finite transition-completion boundary; bootstrap administrator creation and [package-owned OIDC registration](#verify-package-owned-oidc-startup) must finish before ordinary access.
 
-Whether one native start with external HTTP/SSH withheld can provide the same boundary remains unresolved. Before removing the isolated cycle, compare fresh initialization and supported restored data under startup/migration failure and termination. Require durable failed-transition isolation, preserved identity, correctly ordered bootstrap/OIDC work and automatic access after success. Keep the native old-version queue-flush requirement. No single-start implementation or qualification is claimed; the existing operating procedure remains unchanged.
+Keep the isolated cycle as the transition-completion boundary. The native `migrate` command completes database migration but not first-web filesystem initialization: native SSH-key generation can write the private key and then fail to write the public key. A later native start can reach readiness without completing that failed public-key write. Committing package preparation after `migrate` alone would therefore lose the current durable failed-transition refusal.
+
+A single web start with only a readiness gate also leaves an access gap. The application NetworkPolicy permits direct Pod-IP HTTP and SSH; removing an unready Pod from Service endpoints does not close those paths while bootstrap or OIDC work is incomplete. Preserving this boundary across container restarts would require additional access and process-lifetime coordination, not just removal of the isolated cycle. Retain the existing procedure rather than add that protocol. The native old-version queue flush, native authentication-source ownership and documented OIDC-outage behavior remain unchanged.
 
 ## Handover and reference
 
