@@ -439,7 +439,10 @@ For installation-wide custody, keep repository encryption keys and transport rol
 
 After claims and Secrets are ready, install the CRD and create the full native application before installing the release. This initializes runtime intent once and supplies Helm ownership metadata. Never apply this creation manifest to an existing resource; ordinary operation patches the live CR instead. Do not adopt an older API or management resource.
 
+Select the new target's runtime intent here: leave `INITIAL_RUNNING=true` for immediate startup, or choose `false` to install stopped without preparation or serving workloads. This choice is explicit for each new CR, including replacement and reinstall; never inherit a source's stopped intent or an earlier shell value.
+
 ```bash
+export INITIAL_RUNNING=true
 helm show crds "$CHART" |
   kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=forgejo-crd -f -
 kubectl --context "$KUBE_CONTEXT" wait crd/forgejoapplications.forgejo.bartl.sh \
@@ -450,30 +453,43 @@ helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
     .metadata.labels."app.kubernetes.io/managed-by" = "Helm" |
     .metadata.annotations."meta.helm.sh/release-name" = strenv(RELEASE) |
     .metadata.annotations."meta.helm.sh/release-namespace" = strenv(NS) |
-    .spec.running = true' |
+    .spec.running = env(INITIAL_RUNNING)' |
   kubectl --context "$KUBE_CONTEXT" create -f -
+unset INITIAL_RUNNING
 ```
 
-The controller is installed next. Helm renders static fields, never `running`. These Helm 4 procedures explicitly use client-side updates: the precreated CR keeps independent runtime intent, and later static changes do not conflict with its original field manager. Explicit true is new target intent, not inherited source state. If creation succeeded but installation failed, inspect that CR and release before continuing; do not replay `create`.
+The controller is installed next. Helm renders static fields, never `running`. These Helm 4 procedures explicitly use client-side updates: the precreated CR keeps independent runtime intent, and later static changes do not conflict with its original field manager. Explicitly selected intent belongs to the new target, not inherited source state. If creation succeeded but installation failed, inspect that CR and release before continuing; do not replay `create`.
 
 ### Install the release
 
 ```bash
 helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=30m
+RUNNING=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jsonpath='{.spec.running}')
+case "$RUNNING" in
+  true) CONDITION=Ready ;;
+  false) CONDITION=Stopped ;;
+  *) printf 'Missing or invalid live running intent\n' >&2; exit 1 ;;
+esac
+kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for="condition=$CONDITION" --timeout=30m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json | \
-  jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
-    any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS" >/dev/null; then
-  TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-fi
+  jq -e --arg condition "$CONDITION" '.metadata.generation as $g | .status.observedGeneration == $g and
+    any(.status.conditions[]; .type == $condition and .status == "True" and .observedGeneration == $g)'
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get service forgejo-ssh -o wide
-curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
-  --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
+if [ "$RUNNING" = true ]; then
+  if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS" >/dev/null; then
+    TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
+  fi
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" get service forgejo-ssh -o wide
+  curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
+    --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
+else
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,deployments
+fi
 ```
+
+For a stopped installation require current-generation Stopped and no preparation or serving Pods/Jobs; the controller remains available. Stop here: skip TLS, HTTP/SSH, OIDC and useful-service acceptance until an explicit [Start](#start). After starting, repeat the running acceptance commands above without rerunning `helm install`, then continue with the checks below.
 
 Require current-generation Ready and the intended native version, trusted HTTPS and actual SSH reachability. Verify the installation's agreed useful behavior through its real endpoints: authenticated clone/push and the LFS, collaboration, artifact and permission features actually used. Check retained SSH host identity. LFS returns absolute object URLs, so use the real configured hostname, not client-side URL rewriting. The broad synthetic feature matrix belongs to package qualification; a successful Helm invocation alone is not acceptance.
 
@@ -641,6 +657,8 @@ Monitor absent/stale/failed scheduled backups, staging capacity and required sec
 
 Starting condition: publication complete and no native work executing. Edit intended retained static configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Apply scheduling changes without altering native version, hostname or routing intent. Helm must preserve live runtime choice, including deliberate stop:
 
+Client-side updates patch changes and removals between release manifests; they do not repair unchanged out-of-band edits or provide concurrent-writer conflict protection. Supported direct edits require explicit restoration. A release previously managed through SSA first uses the shared [same-version transition procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#change-an-existing-ssa-release-to-client-side-updates) with `APPLICATION=forgejoapplication/forgejo`. Helm release membership metadata does not transfer Kubernetes field ownership.
+
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
@@ -677,7 +695,7 @@ Require confirmed drainage. Serving can continue through API/controller observat
 
 ### Start
 
-After an intact stop, or a failed read-only capture with the [established intact-source result](#capture-and-retry-publication) and no executing workers, load [retained context](#load-retained-context) only and explicitly start the same deployment:
+After an initially stopped installation, an intact stop, or a failed read-only capture with the [established intact-source result](#capture-and-retry-publication) and no executing workers, load [retained context](#load-retained-context) only and explicitly start the same deployment:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch forgejoapplication/forgejo \
@@ -918,24 +936,12 @@ For an existing hostname, retain its previous TTL when changing DNS. Target-clus
 
 ### Reconstruct and accept
 
-Run [Create the application once](#create-the-application-once) in the selected target context. This explicitly selects new running intent without inspecting or adopting a predecessor. Then install:
+Run [Create the application once](#create-the-application-once) in the selected target context, explicitly choosing `INITIAL_RUNNING=true` to reconstruct now or `false` to defer all native work. Do not inspect or adopt predecessor runtime intent. Then run [Install the release](#install-the-release), which reads the target's live intent for Ready/Stopped acceptance. If installed stopped, stop this procedure before recovery/service acceptance; explicitly [Start](#start) when reconstruction is authorized, then complete the running TLS/HTTPS checks from Install the release without reinstalling Helm. Once Ready, retain the target results:
 
 ```bash
-helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=30m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json | \
-  jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
-    any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS" >/dev/null; then
-  TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json > "$INSTALL_DIR/recovery-result.json"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,service
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/target-pvc.json"
-curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
-  --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
 ```
 
 If managed-certificate readiness times out while the native application is Ready, inspect the native HTTP-01 boundary before retrying:
@@ -1080,16 +1086,7 @@ Never uninstall first, bypass finalizers or issue a Helm upgrade between CR dele
 
 ### Reinstall retained state
 
-For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and the selected OIDC client secret, then repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once) to explicitly select the new CR's running intent; do not recreate storage or credentials. Then:
-
-```bash
-helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Ready --timeout=30m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json | \
-  jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
-    any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-```
+For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and the selected OIDC client secret, then repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once), explicitly choosing `INITIAL_RUNNING=true` to serve retained state now or `false` to remain stopped; do not recreate storage or credentials. Then run [Install the release](#install-the-release), including its live-intent Ready/Stopped acceptance. If installed stopped, defer the checks below until an explicit [Start](#start) and the running TLS/HTTPS checks from Install the release, without reinstalling Helm.
 
 Verify retained native identity/content, agreed useful behavior and new work, then [capture that work](#capture-and-retry-publication) when backup is configured. Uninstall cannot repair a failed transition or preserve pending publication automatically.
 
