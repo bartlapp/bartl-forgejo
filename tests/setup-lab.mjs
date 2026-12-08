@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, writeFile, readFile, chmod } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, chmod, copyFile, constants } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { isIP } from 'node:net';
 
@@ -16,10 +16,10 @@ const clientCABundle = process.env.CLIENT_CA_BUNDLE;
 const staging = [host, targetHost, keycloakHost, publicBackupHost].some(name =>
   name === 'acme.fke.systems' || name?.endsWith('.acme.fke.systems'));
 const fixtureTLS = staging ? { acmeServer: 'https://acme-staging-v02.api.letsencrypt.org/directory' } : {};
-const resticChart = join(root, 'bartl-restic-0.3.0.tgz');
+const resticChart = join(root, 'bartl-restic-candidate.tgz');
 const keycloakChart = join(root, 'bartl-keycloak-0.8.0.tgz');
 const namespaces = ['forgejo-blue', 'forgejo-green', 'forgejo-empty', 'forgejo-backup', 'forgejo-keycloak'];
-const backendHost = publicBackupHost || 'backup-restic.forgejo-backup.svc.cluster.local';
+const backendHost = publicBackupHost;
 const backupURL = `rest:https://${backendHost}/forgejo/`;
 let sequence = 0;
 const secret = () => randomBytes(32).toString('hex');
@@ -91,41 +91,56 @@ async function backend() {
   const dir = join(root, 'backup');
   await mkdir(dir, { mode: 0o700 });
   const path = name => join(dir, name);
-  if (publicBackupHost) {
-    await file(path('ca.crt'), await readFile(clientCABundle));
-  } else {
-    await command('openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '14', '-subj', '/CN=Forgejo disposable lab CA', '-keyout', path('ca.key'), '-out', path('ca.crt'), '-addext', 'basicConstraints=critical,CA:TRUE']);
-    await command('openssl', ['req', '-new', '-newkey', 'rsa:3072', '-nodes', '-subj', `/CN=${backendHost}`, '-keyout', path('tls.key'), '-out', path('tls.csr')]);
-    await file(path('extensions'), `subjectAltName=DNS:${backendHost},DNS:backup-restic.forgejo-backup.svc\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n`);
-    await command('openssl', ['x509', '-req', '-in', path('tls.csr'), '-CA', path('ca.crt'), '-CAkey', path('ca.key'), '-CAcreateserial', '-days', '14', '-extfile', path('extensions'), '-out', path('tls.crt')]);
-  }
-  const password = secret();
+  await file(path('ca.crt'), await readFile(clientCABundle));
+  const tlsDirectory = process.env.BARTL_BACKUP_TLS_DIR;
+  await command('openssl', ['verify', '-CAfile', clientCABundle, '-untrusted', join(tlsDirectory, 'fullchain.pem'),
+    '-verify_hostname', backendHost, join(tlsDirectory, 'fullchain.pem')]);
+  const password = secret(), restPassword = secret();
   await file(path('password'), password);
-  let htpasswd = '';
-  const credentials = {};
+  const hashed = await command('htpasswd', ['-niB', 'forgejo'], `${restPassword}\n`);
+  const htpasswd = hashed.out.toString();
   const ca = await readFile(path('ca.crt'));
-  for (const role of ['reader', 'writer', 'admin']) {
-    const restPassword = secret();
-    const hashed = await command('openssl', ['passwd', '-apr1', '-stdin'], `${restPassword}\n`);
-    htpasswd += `${role}:${hashed.out.toString().trim()}\n`;
-    credentials[role] = { username: role, restPassword, password, 'ca.crt': ca };
-    await file(path(`${role}.json`), JSON.stringify({ username: role, restPassword, password, ca: ca.toString() }, null, 2));
-    await file(path(`${role}-secret.json`), JSON.stringify({ apiVersion: 'v1', kind: 'Secret', type: 'Opaque',
-      metadata: { name: `forgejo-backup-${role}` },
-      data: Object.fromEntries(Object.entries(credentials[role]).map(([key, value]) => [key, Buffer.from(value).toString('base64')])) }, null, 2));
-  }
+  const credentials = { username: 'forgejo', restPassword, password, 'ca.crt': ca };
+  await file(path('access.json'), JSON.stringify({ username: 'forgejo', restPassword, password, ca: ca.toString() }, null, 2));
+  await file(path('access-secret.json'), JSON.stringify({ apiVersion: 'v1', kind: 'Secret', type: 'Opaque',
+    metadata: { name: 'forgejo-backup' },
+    data: Object.fromEntries(Object.entries(credentials).map(([key, value]) => [key, Buffer.from(value).toString('base64')])) }, null, 2));
   await pvc('forgejo-backup', 'repository', '15Gi');
-  if (!publicBackupHost) await ksecret('forgejo-backup', 'repository-tls', { 'tls.crt': await readFile(path('tls.crt')), 'tls.key': await readFile(path('tls.key')) }, 'kubernetes.io/tls');
-  await ksecret('forgejo-backup', 'forgejo-repository-auth', { htpasswd });
+  await ksecret('forgejo-backup', 'repository-tls', {
+    'tls.crt': await readFile(join(tlsDirectory, 'fullchain.pem')), 'tls.key': await readFile(join(tlsDirectory, 'key.pem')),
+  }, 'kubernetes.io/tls');
+  await ksecret('forgejo-backup', 'repository-auth', { htpasswd });
   await ksecret('forgejo-backup', 'repository-key', { password });
-  await ksecret('forgejo-backup', 'repository-admin', credentials.admin);
   const values = { installation: 'forgejo-qualification', instance: 'restic', services: { restic: {
-    release: '0.3.0', hostname: backendHost, replicas: 1, existingClaim: 'repository', tlsSecret: 'repository-tls',
-    tls: { managed: !!publicBackupHost, ...fixtureTLS }, ingress: { enabled: !!publicBackupHost },
-    repositories: [{ name: 'forgejo', authSecret: 'forgejo-repository-auth', passwordSecret: 'repository-key' }] } } };
+    hostname: backendHost, existingClaim: 'repository', tlsSecret: 'repository-tls', authSecret: 'repository-auth',
+    ingress: { enabled: true },
+    repositories: [{ name: 'forgejo', passwordSecret: 'repository-key' }] } } };
   await file(path('values.json'), JSON.stringify(values, null, 2));
-  await command('helm', ['upgrade', '--install', 'backup', resticChart, '-n', 'forgejo-backup', '-f', path('values.json'), '--wait=legacy', '--timeout=5m']);
-  if (publicBackupHost) await kubectl('-n', 'forgejo-backup', 'wait', 'certificate/repository-tls', '--for=condition=Ready', '--timeout=10m');
+  const declared = await declaration(resticChart, 'backup', 'forgejo-backup', values);
+  const provider = declared.backup.providers.restic.repositories.forgejo;
+  if (provider.username !== 'forgejo' || provider.access !== 'append-only' ||
+      provider.authSecret !== 'repository-auth' || provider.adminSecret !== undefined ||
+      declared.credentials.bindings.restic.authentication.secretName !== 'repository-auth') {
+    throw new Error('BARTL_RESTIC_CHART must expose native repository-scoped append-only authentication');
+  }
+  const installed = await kubectl('get', 'crd', 'resticapplications.restic.bartl.sh', '--ignore-not-found', '-o', 'json');
+  if (installed.out.length) throw new Error('Fresh Restic CRD required for the native candidate fixture');
+  const extracted = join(dir, 'chart');
+  await mkdir(extracted);
+  await command('tar', ['-xzf', resticChart, '-C', extracted]);
+  await kubectl('create', '-f', join(extracted, 'bartl-restic/crds/resticapplications.yaml'));
+  await kubectl('wait', 'crd/resticapplications.restic.bartl.sh', '--for=condition=Established', '--timeout=60s');
+  const rendered = await command('helm', ['template', 'backup', resticChart, '-n', 'forgejo-backup',
+    '-f', path('values.json'), '--show-only', 'templates/application.yaml']);
+  const decoded = await command('yq', ['-o=json', '.'], rendered.out);
+  const application = JSON.parse(decoded.out);
+  application.metadata.namespace = 'forgejo-backup';
+  application.metadata.annotations = { ...application.metadata.annotations,
+    'meta.helm.sh/release-name': 'backup', 'meta.helm.sh/release-namespace': 'forgejo-backup' };
+  application.spec.running = true;
+  await command('kubectl', ['create', '-f', '-'], JSON.stringify(application));
+  await command('helm', ['install', 'backup', resticChart, '-n', 'forgejo-backup', '-f', path('values.json'),
+    '--server-side=false', '--wait=legacy', '--timeout=5m']);
   await ready('forgejo-backup', 'resticapplication/backup-restic');
   return credentials;
 }
@@ -210,9 +225,11 @@ async function main() {
   if (![host, targetHost, keycloakHost].every(hostname) || new Set([host, targetHost, keycloakHost]).size !== 3) {
     throw new Error('Set distinct valid BARTL_FORGEJO_HOST, BARTL_FORGEJO_TARGET_HOST and BARTL_KEYCLOAK_HOST DNS names');
   }
-  if (publicBackupHost && (!hostname(publicBackupHost) || [host, targetHost, keycloakHost].includes(publicBackupHost) || !clientCABundle)) {
+  if (!hostname(publicBackupHost) || [host, targetHost, keycloakHost].includes(publicBackupHost) || !clientCABundle) {
     throw new Error('BARTL_BACKUP_HOST requires a distinct hostname and supplied client CA bundle');
   }
+  if (!isAbsolute(process.env.BARTL_BACKUP_TLS_DIR || '')) throw new Error('BARTL_BACKUP_TLS_DIR must contain fullchain.pem and key.pem for BARTL_BACKUP_HOST');
+  if (!isAbsolute(process.env.BARTL_RESTIC_CHART || '')) throw new Error('BARTL_RESTIC_CHART must identify the retained native append-only candidate chart archive');
   if (!address || isIP(address) !== 4) throw new Error('Set BARTL_LAB_IPV4 to the disposable lab public IPv4 address');
   if (!isAbsolute(root)) throw new Error('LAB_QUALIFICATION_DIR must be an absolute remote path');
   if (!isAbsolute(process.env.BARTL_FORGEJO_CHART || '')) throw new Error('BARTL_FORGEJO_CHART must identify the retained candidate chart archive by absolute path');
@@ -248,10 +265,10 @@ async function main() {
   }
   await dns();
   await kubectl('-n', 'cert-manager', 'rollout', 'status', 'deployment/cert-manager', '--timeout=5m');
-  await releasedChart('bartl-restic', '0.3.0', '57feb5b39b325e3972fe9a9c870cd6c0c5fe54f2f91faba8b4b1652fb4918253');
+  await copyFile(process.env.BARTL_RESTIC_CHART, resticChart, constants.COPYFILE_EXCL);
   await releasedChart('bartl-keycloak', '0.8.0', '996f547c465c6f0e74b9cb2f0fcb8d71cbf48305a5334d251c25e779a7e1d788');
   for (const namespace of ['forgejo-backup', 'forgejo-keycloak']) await apply({ apiVersion: 'v1', kind: 'Namespace', metadata: { name: namespace } });
-  const roles = await backend();
+  const access = await backend();
   const oidc = await keycloak();
   const proxyTLS = { cert: join(root, 'proxy.crt'), key: join(root, 'proxy.key') };
   await command('openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '7',
@@ -261,9 +278,7 @@ async function main() {
   await file(join(root, 'client-ca.pem'), Buffer.concat([
     ...(clientCA ? [clientCA, Buffer.from('\n')] : []), proxyCA,
   ]));
-  for (const role of ['reader', 'writer']) {
-    roles[role]['ca.crt'] = Buffer.concat([roles[role]['ca.crt'], Buffer.from('\n'), proxyCA]);
-  }
+  access['ca.crt'] = Buffer.concat([access['ca.crt'], Buffer.from('\n'), proxyCA]);
   const recoveryIdentity = { secret: secret(), internal: secret(), lfs: randomBytes(32).toString('base64url') };
   await file(join(root, 'recovery-identity.json'), JSON.stringify(recoveryIdentity));
   const bootstrap = { username: 'proof-admin', password: `Lab-9!${secret()}`, email: 'proof-admin@example.invalid' };
@@ -277,12 +292,11 @@ async function main() {
     await pvc(namespace, 'forgejo-state', '8Gi');
     await pvc(namespace, 'forgejo-capture', '8Gi');
     await ksecret(namespace, 'forgejo-bootstrap', bootstrap);
-    await ksecret(namespace, 'forgejo-backup-reader', roles.reader);
-    await ksecret(namespace, 'forgejo-backup-writer', roles.writer);
+    await ksecret(namespace, 'forgejo-backup', access);
     const values = { installation: 'forgejo-qualification', instance: 'forgejo', services: { forgejo: {
       hostname: slotHost, version: '16.0.7',
       claims: { state: 'forgejo-state', staging: 'forgejo-capture' }, configurationSecret: 'forgejo-configuration', bootstrapSecret: 'forgejo-bootstrap',
-      backup: { repository: backupURL, readerSecret: 'forgejo-backup-reader', writerSecret: 'forgejo-backup-writer' },
+      backup: { repository: backupURL, readerSecret: 'forgejo-backup', writerSecret: 'forgejo-backup' },
       oidc: { issuer: oidc.issuer, name: 'Keycloak' },
       ingress: { enabled: slot !== 'empty', className: 'traefik', tlsSecret: 'forgejo-tls' },
       ssh: { port: 2222, exposure: 'NodePort', nodePort: 30222 + index } } } };
@@ -297,10 +311,10 @@ async function main() {
       values: join(dir, 'values.json'), configuration: join(dir, 'app.ini'), sshNodePort: 30222 + index };
   }
   const result = { root, host, address, proxyHost: address, proxyTLS, url: `https://${host}`, slots, bootstrap: join(root, 'bootstrap.json'), oidc,
-    backup: { namespace: 'forgejo-backup', service: 'backup-restic', claim: 'repository', repository: 'forgejo', url: backupURL,
+    backup: { namespace: 'forgejo-backup', forwardNamespace: 'kube-system', service: 'traefik', claim: 'repository', repository: 'forgejo', url: backupURL,
       port: 443, repositoryPath: '/forgejo/', tlsServerName: backendHost,
-      readerSecret: join(root, 'backup/reader-secret.json'), writerSecret: join(root, 'backup/writer-secret.json'),
-      reader: join(root, 'backup/reader.json'), writer: join(root, 'backup/writer.json'), admin: join(root, 'backup/admin.json'), ca: join(root, 'backup/ca.crt') } };
+      readerSecret: join(root, 'backup/access-secret.json'), writerSecret: join(root, 'backup/access-secret.json'),
+      reader: join(root, 'backup/access.json'), writer: join(root, 'backup/access.json'), ca: join(root, 'backup/ca.crt') } };
   await file(join(root, 'lab.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ event: 'lab-prepared', configuration: join(root, 'lab.json'), namespaces,
     forgejoInstalled: false, note: 'Protected values are ready; the retained digest-pinned package registers its native OIDC source before serving. The chart owns SSH NodePort exposure.' }));

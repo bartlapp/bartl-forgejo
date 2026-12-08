@@ -231,7 +231,7 @@ function setFault(mode) {
 }
 async function startProxy() {
   const upstreamPort = lab.backup.forwardPort || 38443;
-  backupForward = await forward(lab.backup.namespace, `service/${lab.backup.service}`, [`${upstreamPort}:${lab.backup.port || 8443}`], lab.backup.kubeconfig);
+  backupForward = await forward(lab.backup.forwardNamespace || lab.backup.namespace, `service/${lab.backup.service}`, [`${upstreamPort}:${lab.backup.port || 443}`], lab.backup.kubeconfig);
   const ca = await readFile(lab.backup.ca);
   assert.ok(lab.proxyTLS?.cert && lab.proxyTLS?.key, 'fault proxy requires retained TLS inputs');
   proxy = https.createServer({ cert: await readFile(lab.proxyTLS.cert), key: await readFile(lab.proxyTLS.key) }, async (req, res) => {

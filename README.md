@@ -190,17 +190,17 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
-Put reader/writer directories under INSTALL_DIR/repository/, each containing password (shared repository encryption key), username, restPassword and optional ca.crt. Restore the retained inputs for existing history; never regenerate existing-history keys. Reader may manage native locks but not backup contents; writer is append-only. Admin/retention/replication authority stays with the backup service.
+Put the supplied `password` (independent repository encryption key), `username`, `restPassword` and optional `ca.crt` in `"$INSTALL_DIR/repository/"`. Use one repository-scoped append-only transport credential for both backup and recovery; for native rest-server with `--private-repos --append-only`, its username is exactly the repository name (`forgejo` above). Restore retained inputs for existing history; never regenerate existing-history keys. `backupReader`/`readerSecret` and `backupWriter`/`writerSecret` name operation bindings, not different permissions. Destructive maintenance uses separately authorized filesystem access at the backup service, not an HTTP administrator account.
 
-Create runtime copies only when backup is selected:
+Create the declared runtime Secret bindings when backup is selected. Defaults use one Secret; explicit distinct names remain supported and receive the same repository credential:
 
 ```bash
-for pair in reader:backupReader writer:backupWriter; do
-  directory=${pair%%:*}; role=${pair#*:}
-  name=$(ROLE="$role" yq -er '.credentials.bindings[strenv(INSTANCE)][strenv(ROLE)].secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
-    --from-file="$INSTALL_DIR/repository/$directory/"
-done
+BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
+  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+while IFS= read -r BACKUP_SECRET; do
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
+    --from-file="$INSTALL_DIR/repository/"
+done <<< "$BACKUP_SECRETS"
 ```
 
 Omission means no backup; explicit backup.enabled: false disables it. Schedule is empty by default (manual-only), timeZone UTC. Set an agreed schedule under services.<instance>.backup.schedule. Lookup or integrity errors never mean absent history. Serving processes receive no repository access.
@@ -336,12 +336,12 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-for pair in reader:backupReader writer:backupWriter; do
-  directory=${pair%%:*}; role=${pair#*:}
-  name=$(ROLE="$role" yq -er '.credentials.bindings[strenv(INSTANCE)][strenv(ROLE)].secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
-    --from-file="$INSTALL_DIR/repository/$directory/"
-done
+BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
+  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+while IFS= read -r BACKUP_SECRET; do
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
+    --from-file="$INSTALL_DIR/repository/"
+done <<< "$BACKUP_SECRETS"
 ```
 
 Preserve keys and transport passwords. Refresh derived bindings after provider choices change; declarations neither create a repository nor prove protection. Continue with [native identity and configuration](#prepare-native-identity-and-configuration); backup-only composition does not require Keycloak administration.
@@ -425,7 +425,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET
 
 Rendering starts from the chart template, not an old app.ini. It supplies native paths, URLs/ports and disabled-effect settings. Optional `.configuration.<instance>.oidc.registration` is a JSON string containing `name`, `clientId` and `discoveryUrl`; it becomes `oidc.json`, alongside the raw supplied `oidc-client-secret`, in the existing configuration Secret. Without an OIDC selection neither file is included. Retain configuration/identity independently before installation. Backup captures native state, the owned OIDC source receipt and identity/version/integrity metadata; target configuration, TLS and repository credentials remain separate recovery inputs.
 
-Retain `protected/identity/` and `repository/{reader,writer}` with the logical instance across replacements. Preserve supplied `protected/client-ca/` inputs initially; the target deployment's approved trust policy may differ without changing instance identity. Bootstrap credentials are for first initialization, not resetting restored users. Retain the OIDC client secret and provider binding independently; Keycloak administrator credentials are preparation-only. `protected/app.ini` is regenerated from retained configuration and identity. Externally supplied `tls/` files belong to the target deployment. Keep all plaintext inputs outside Git.
+Retain `protected/identity/` and `repository/` with the logical instance across replacements. Preserve supplied `protected/client-ca/` inputs initially; the target deployment's approved trust policy may differ without changing instance identity. Bootstrap credentials are for first initialization, not resetting restored users. Retain the OIDC client secret and provider binding independently; Keycloak administrator credentials are preparation-only. `protected/app.ini` is regenerated from retained configuration and identity. Externally supplied `tls/` files belong to the target deployment. Keep all plaintext inputs outside Git.
 
 ### Retain independently usable inputs
 
@@ -433,16 +433,16 @@ Retain `protected/identity/` and `repository/{reader,writer}` with the logical i
 | --- | --- |
 | `protected/identity/{SECRET_KEY,INTERNAL_TOKEN,LFS_JWT_SECRET}` | Logical instance; preserve unchanged across replacement/recovery. |
 | `protected/client-ca/{ca-bundle.pem,SSL_CERT_FILE}` | Optional deployment-specific native client trust; preserve supplied inputs initially, then change only under the target's approved trust policy. Both files are supplied together. |
-| `repository/{reader,writer}/{password,username,restPassword,ca.crt}` | Selected repository's encryption key and scoped transport access; CA optional. A secondary has its own credentials and point identity. |
+| `repository/{password,username,restPassword,ca.crt}` | Selected repository's independent encryption key and one append-only transport credential for backup and recovery; CA optional. A secondary has its own credentials and point identity. |
 | `protected/oidc-client-secret` and retained provider/client binding | Logical-instance login dependency; preserve with restored native auth records. |
 | `protected/bootstrap/{username,password,email}` | First initialization only; never a restored-user reset mechanism. |
 | `protected/keycloak-admin/{username,password}` | Optional client preparation only; never Forgejo runtime or recovery credentials. |
 | `protected/app.ini` | Regenerated deployment configuration containing retained identity; protect its bytes, but do not reuse source URLs blindly. |
 | `tls/{fullchain.pem,key.pem}` | Independently supplied deployment certificate/key, when selected instead of target issuance. |
 
-Keep independently decryptable custody of the required instance inputs, static installation record, exact artifacts, cluster access and authorized DNS/routing access outside the covered failure and administrative domain. Use the installation's authorized encrypted store or offline medium; no company tooling or `pass` is required. Record how a successor retrieves these files to the exact paths above without relying on this workstation, cluster or Keycloak. Before handover, have that successor retrieve inputs without displaying values, restore a retained point with its reader/key, and verify useful HTTP/SSH behavior plus new work and a subsequent usable point. Chart caches, temporary Keycloak token/client work directories, bootstrap-only inputs and generated configuration are not substitutes for retained keys/history.
+Keep independently decryptable custody of the required instance inputs, static installation record, exact artifacts, cluster access and authorized DNS/routing access outside the covered failure and administrative domain. Use the installation's authorized encrypted store or offline medium; no company tooling or `pass` is required. Record how a successor retrieves these files to the exact paths above without relying on this workstation, cluster or Keycloak. Before handover, have that successor retrieve inputs without displaying values, restore a retained point with its append-only credential and encryption key, and verify useful HTTP/SSH behavior plus new work and a subsequent usable point. Chart caches, temporary Keycloak token/client work directories, bootstrap-only inputs and generated configuration are not substitutes for retained keys/history.
 
-For installation-wide custody, keep repository encryption keys and transport roles distinct from the backup service's administrator/retention authority. Only copy the instance inputs needed by a replacement; do not copy preparation administrator or first-initialization credentials into every target.
+For installation-wide custody, keep repository encryption keys and append-only transport access distinct from the backup service's filesystem maintenance authority. Only copy the instance inputs needed by a replacement; do not copy preparation administrator or first-initialization credentials into every target.
 
 ## Install and observe
 
@@ -741,7 +741,7 @@ An intentionally stopped application must remain stopped with no serving/native-
 
 ## Replacement upgrade and promotion
 
-Use this sequence for same-release reconstruction or a native transition supported by the selected replacement package. Supply the verified package, independent empty state/staging claims, retained native identity, usable repository/reader access, and an authorized verified recovery point. Source and target share VALUES and logical instance but have separate deployment intent and storage.
+Use this sequence for same-release reconstruction or a native transition supported by the selected replacement package. Supply the verified package, independent empty state/staging claims, retained native identity, usable append-only repository access, and an authorized verified recovery point. Source and target share VALUES and logical instance but have separate deployment intent and storage.
 
 Arrange the interruption/data-loss boundary first. The environment must restrict target **HTTP and SSH** to acceptance operators without alternate-route bypass. No production effects or ordinary writes are allowed during validation. Apply the contract's [responsibility boundaries](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries) and [operator-owned service activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including source-loss recovery and returning-source handling. The target reconstructs without discovering, contacting or retiring the source; source exclusion is not established by target Ready.
 
@@ -907,7 +907,7 @@ fi
 cp -R "$SOURCE_DIR/repository" "$INSTALL_DIR/repository"
 ```
 
-Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own reader/writer files under target repository/; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
+Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own append-only transport credential and encryption key under target `repository/`; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
 
 Refresh declarations and native configuration after the selected repository/endpoint choices:
 
@@ -920,12 +920,12 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-for pair in reader:backupReader writer:backupWriter; do
-  directory=${pair%%:*}; role=${pair#*:}
-  name=$(ROLE="$role" yq -er '.credentials.bindings[strenv(INSTANCE)][strenv(ROLE)].secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
-    --from-file="$INSTALL_DIR/repository/$directory/"
-done
+BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
+  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+while IFS= read -r BACKUP_SECRET; do
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
+    --from-file="$INSTALL_DIR/repository/"
+done <<< "$BACKUP_SECRETS"
 ```
 
 Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
@@ -1120,7 +1120,7 @@ A single web start with only a readiness gate also leaves an access gap. The app
 
 ## Handover and reference
 
-Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, reader/writer/admin role boundaries, HTTPS/SSH routing/host-key records, identity dependencies, monitoring/retention responsibility and these procedures. Recovery inputs must be usable without the lost cluster or its Keycloak.
+Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing/host-key records, identity dependencies, monitoring/retention responsibility and these procedures. Recovery inputs must be usable without the lost cluster or its Keycloak.
 
 The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OIDC registration JSON; protected identity and the supplied client secret remain external inputs. Refresh resolved bindings after provider changes.
 

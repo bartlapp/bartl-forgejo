@@ -27,6 +27,28 @@ func application() *api.ForgejoApplication {
 	}
 }
 
+func TestBackupAllowsOneRepositoryCredential(t *testing.T) {
+	a := application()
+	a.Spec.Backup.ReaderSecret = "repository-access"
+	a.Spec.Backup.WriterSecret = "repository-access"
+	if err := validate(a); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"reader", "writer"} {
+		t.Run(field, func(t *testing.T) {
+			b := a.DeepCopy()
+			if field == "reader" {
+				b.Spec.Backup.ReaderSecret = ""
+			} else {
+				b.Spec.Backup.WriterSecret = ""
+			}
+			if validate(b) == nil {
+				t.Fatal("missing operation credential binding accepted")
+			}
+		})
+	}
+}
+
 func controllerFixture(t *testing.T, a *api.ForgejoApplication, ready bool, objects ...client.Object) *Reconciler {
 	t.Helper()
 	s := runtime.NewScheme()

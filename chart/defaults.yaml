@@ -23,7 +23,7 @@ ssh:
   port: 2222
   exposure: LoadBalancer
 backup:
-  readerSecret: forgejo-backup-reader
-  writerSecret: forgejo-backup-writer
+  readerSecret: forgejo-backup
+  writerSecret: forgejo-backup
   schedule: ""
   timeZone: UTC

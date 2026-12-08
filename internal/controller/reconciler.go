@@ -77,10 +77,7 @@ func validate(a *api.ForgejoApplication) error {
 	if a.Spec.Backup != nil {
 		b := a.Spec.Backup
 		if b.Repository == "" || b.ReaderSecret == "" || b.WriterSecret == "" {
-			return fmt.Errorf("backup repository and distinct credential references required")
-		}
-		if b.ReaderSecret == b.WriterSecret {
-			return fmt.Errorf("reader and writer secrets must differ")
+			return fmt.Errorf("backup repository and credential references required")
 		}
 		if b.Schedule != "" {
 			if _, e := cron.ParseStandard(b.Schedule); e != nil {

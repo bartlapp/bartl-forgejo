@@ -118,9 +118,15 @@ check('backup eligibility does not activate an unbound deployment and explicit o
   assert.equal(disabled.credentials.requirements.forgejo.backupWriter, undefined);
   assert.equal(spec(v).backup, undefined);
 });
-check('external and composed backups preserve controller API and credential roles', () => {
+check('external and composed backups preserve operation bindings with shared append-only access', () => {
   const v = base(); service(v).backup = {repository: 'rest:https://backup.example/forgejo/', schedule: '0 3 * * *', timeZone: 'Europe/Berlin'};
-  assert.deepEqual(spec(v).backup, {repository: 'rest:https://backup.example/forgejo/', readerSecret: 'forgejo-backup-reader', writerSecret: 'forgejo-backup-writer', schedule: '0 3 * * *', timeZone: 'Europe/Berlin'});
+  assert.deepEqual(spec(v).backup, {repository: 'rest:https://backup.example/forgejo/', readerSecret: 'forgejo-backup', writerSecret: 'forgejo-backup', schedule: '0 3 * * *', timeZone: 'Europe/Berlin'});
+  const d = declaration(v);
+  assert.deepEqual(d.credentials.bindings.forgejo.backupReader, d.credentials.bindings.forgejo.backupWriter);
+  for (const binding of ['backupReader', 'backupWriter']) {
+    assert.equal(d.credentials.requirements.forgejo[binding].access, 'append-only');
+    assert.equal(d.credentials.requirements.forgejo[binding].scope, 'repository');
+  }
   service(v).backup = {endpoint: 'archive'}; v.resolved = {backup: {bindings: {forgejo: {endpoint: 'archive', repository: 'rest:https://archive.example/forgejo/', readerSecret: 'reader', writerSecret: 'writer'}, other: 'ignored'}}};
   const b = spec(v).backup; assert.equal(b.readerSecret, 'reader'); assert.equal(b.writerSecret, 'writer'); assert.equal(b.endpoint, undefined); assert.equal(b.enabled, undefined);
   service(v).backup.enabled = false; assert.equal(declaration(v).credentials.requirements.forgejo.backupReader, undefined);

@@ -65,19 +65,19 @@ For replacement qualification, replace the target's `helm pull` command with ext
 
 Offline checks: `go test ./...` and `node tests/chart.mjs`. Native recipes remain in `tests/native.sh` and `tests/native-fixture.mjs`. Cluster proof runs only on an authorized/budgeted disposable Hetzner Linux amd64 host, not the workstation.
 
-The proof host also needs native Restic 0.19.1 to read back published recovery-point manifests with scoped reader credentials. Completed Kubernetes Jobs are disposable; their retention is not an acceptance requirement.
+The proof host also needs native Restic 0.19.1 to read back published recovery-point manifests with the repository's append-only credential. Completed Kubernetes Jobs are disposable; their retention is not an acceptance requirement.
 
-Supply fresh K3s with enforcing NetworkPolicy, Traefik/cert-manager/default filesystem storage, administrator kubeconfig, Node.js 22+, Helm supporting `--wait=legacy`, kubectl, yq v4, OpenSSL, dig, Git/LFS, OpenSSH and sha256sum. Three distinct deSEC hostnames must resolve only to the lab IPv4, with no AAAA; permit ACME HTTP for the pinned fixtures, HTTPS, SSH NodePorts and pod access to the proof proxy. Setup verifies DNS and checksums Keycloak 0.8.0/Restic 0.3.0 archives. It refuses existing working directories and fixture workloads/claims; only the three Forgejo namespaces with prepared TLS material exist beforehand. It is not an existing-installation operator interface.
+Supply fresh K3s with enforcing NetworkPolicy, Traefik/cert-manager/default filesystem storage, administrator kubeconfig, Node.js 22+, Helm supporting `--wait=legacy`, kubectl, yq v4, OpenSSL, Apache `htpasswd` with bcrypt support, dig, Git/LFS, OpenSSH and sha256sum. Four distinct deSEC hostnames must resolve only to the lab IPv4, with no AAAA; permit ACME HTTP for the pinned Keycloak fixture, HTTPS, SSH NodePorts and pod access to the proof fault proxy. Setup checksums Keycloak 0.8.0 and requires an explicitly supplied native append-only Restic candidate chart through `BARTL_RESTIC_CHART`. It refuses existing working directories, fixture workloads/claims and an installed Restic CRD; only the three Forgejo namespaces with prepared TLS material exist beforehand. It is not an existing-installation operator interface.
 
-When the same compatible backup fixture must serve an independent standalone target, set `BARTL_BACKUP_HOST` to a fourth distinct, authorized DNS name and supply `CLIENT_CA_BUNDLE`. Setup then uses the released Restic package's managed HTTPS route instead of its cluster-internal-only route. DNS preflight includes that name; under `acme.fke.systems` it uses LE staging and the supplied client trust. This is fixture exposure, not a Forgejo dependency on another Bartl package or permission to weaken TLS.
+Set `BARTL_BACKUP_HOST` to the fourth authorized DNS name, supply its independently prepared certificate/key under `BARTL_BACKUP_TLS_DIR/{fullchain.pem,key.pem}`, and supply a complete validating `CLIENT_CA_BUNDLE`. Setup creates the backup TLS Secret; the Restic chart performs ordinary ingress TLS termination and restricts its HTTP backend to kube-system Traefik Pods. The proof fault proxy forwards through Traefik's HTTPS Service, not directly to the restricted backend. It injects transport faults only; it is not an authorization proxy.
 
-The pinned Keycloak and Restic fixtures retain their released managed-TLS interface. Setup waits for Keycloak's certificate and current-generation application Ready before creating its synthetic realm. The new Forgejo candidate consumes prepared Secrets instead. A successful token response during bootstrap is not the application readiness boundary. Failed setup must be reconciled and its owned fixture removed through the package finalization procedures before a fresh run; do not replay realm creation over uncertain state.
+The pinned Keycloak fixture retains its released managed-TLS interface. Setup waits for Keycloak's certificate and current-generation application Ready before creating its synthetic realm. The Forgejo and Restic candidates consume prepared Secrets instead. A successful token response during bootstrap is not the application readiness boundary. Failed setup must be reconciled and its owned fixture removed through the package finalization procedures before a fresh run; do not replay realm creation over uncertain state.
 
 Create the synthetic identity through Keycloak's native user API after creating its realm, rather than embedding it in realm import. Native creation supplies the standard default-role grant needed for account security and MFA self-service; it does not grant realm administration.
 
 The proof supports a fresh cluster without a Forgejo CRD: it installs the shipped definition, waits for Established and creates the full v1alpha2 Application with explicit running intent and Helm ownership metadata before Helm installation. Missing-API detection distinguishes confirmed CRD absence from failed observation. An older management API is refused, not migrated or adopted.
 
-For `acme.fke.systems`, first prepare the [isolated public-plus-staging CA bundle](../bartl-app/docs/reference-installation/README.md#prepare-test-client-trust) and supply its absolute path as `CLIENT_CA_BUNDLE`. Setup selects LE staging for the pinned public fixture services and supplies native Forgejo client trust. Select compatible trust for the independently prepared Forgejo certificates too. Before setup, export `NODE_EXTRA_CA_CERTS="$CLIENT_CA_BUNDLE"`, `CURL_CA_BUNDLE="$CLIENT_CA_BUNDLE"` and `GIT_SSL_CAINFO="$CLIENT_CA_BUNDLE"`. Keep these exports confined to the qualification shell. The proof's combined bundle adds only its private fault-proxy CA; it does not modify system trust. Fresh real-browser OIDC acceptance with isolated staging trust remains a separate required check.
+For `acme.fke.systems`, first prepare the [isolated public-plus-staging CA bundle](../bartl-app/docs/reference-installation/README.md#prepare-test-client-trust) and supply its absolute path as `CLIENT_CA_BUNDLE`. Setup selects LE staging for the pinned Keycloak fixture and supplies native Forgejo client trust. Select compatible trust for the independently prepared Forgejo and backup certificates too. Before setup, export `NODE_EXTRA_CA_CERTS="$CLIENT_CA_BUNDLE"`, `CURL_CA_BUNDLE="$CLIENT_CA_BUNDLE"` and `GIT_SSL_CAINFO="$CLIENT_CA_BUNDLE"`. Keep these exports confined to the qualification shell. The proof's combined bundle adds only its private fault-proxy CA; it does not modify system trust. Fresh real-browser OIDC acceptance with isolated staging trust remains a separate required check.
 
 ```bash
 export BARTL_FORGEJO_LAB=hetzner BARTL_FORGEJO_DISPOSABLE_CLUSTER=yes
@@ -88,6 +88,9 @@ export BARTL_KEYCLOAK_HOST=keycloak.lab.example.org
 export BARTL_LAB_IPV4=REPLACE_WITH_LAB_PUBLIC_IPV4
 export LAB_QUALIFICATION_DIR=/home/runner/qualification
 export BARTL_FORGEJO_CHART=/srv/retained/forgejo-candidate/bartl-forgejo-NEW_VERSION.tgz
+export BARTL_RESTIC_CHART=/srv/retained/restic-candidate/bartl-restic-NEW_VERSION.tgz
+export BARTL_BACKUP_HOST=backup.lab.example.org
+export BARTL_BACKUP_TLS_DIR=/absolute/path/to/protected/backup-tls
 ```
 
 This deSEC fixture uses independently supplied certificate chains and keys, not Base's united-domains DNS-01 procedure. Before setup, retain files under an absolute protected directory with `blue/`, `green/` and `empty/` subdirectories, each containing `fullchain.pem` and `key.pem`. Blue and empty certificates must cover `BARTL_FORGEJO_HOST`; green must cover `BARTL_FORGEJO_TARGET_HOST`. Supply a complete `CLIENT_CA_BUNDLE` that trusts these certificates and the pinned fixture services. The independent certificate supplier owns issuance and renewal; do not create competing per-namespace issuers for the shared blue/empty hostname.
@@ -203,13 +206,14 @@ kubectl -n forgejo-keycloak get pods,jobs
 Require current-generation `Stopped` and `Quiescent` with no executing native work, then follow [Keycloak 0.8.0 removal](https://github.com/bartlapp/bartl-keycloak/blob/v0.8.0/README.md#uninstall-the-deployment) with `NS=forgejo-keycloak` and `RELEASE=keycloak`. This fixture has no Keycloak backup schedule to suspend. Use that version's uninstall step only: the fixture's direct-instance values were already stopped above, so do not run deployment-selector preparation.
 
 ```bash
-yq -i '.services.restic.replicas = 0' "$LAB_QUALIFICATION_DIR/backup/values.json"
-helm upgrade backup "$LAB_QUALIFICATION_DIR/bartl-restic-0.3.0.tgz" \
-  -n forgejo-backup --reset-values -f "$LAB_QUALIFICATION_DIR/backup/values.json" \
-  --wait=legacy --timeout=5m
+kubectl -n forgejo-backup patch resticapplication/backup-restic --type=merge \
+  -p '{"spec":{"running":false}}'
+kubectl -n forgejo-backup wait resticapplication/backup-restic \
+  --for=condition=Stopped --timeout=10m
+kubectl -n forgejo-backup get pods,jobs
 ```
 
-Continue with [Restic 0.3.0 stop/drain and finalization checks](https://github.com/bartlapp/bartl-restic/blob/v0.3.0/README.md#supported-uninstall), binding the fixture's retained access and direct-instance files:
+Require current-generation Stopped with no endpoint/native-worker Pods, then follow the selected native candidate's retained README [removal procedure](https://github.com/bartlapp/bartl-restic/blob/main/README.md#supported-uninstall), binding its direct-instance fixture inputs:
 
 ```bash
 CTX=$(kubectl config current-context)
@@ -218,7 +222,7 @@ RELEASE=backup
 INSTANCE=restic
 CLAIM=repository
 VALUES="$LAB_QUALIFICATION_DIR/backup/values.json"
-CHART="$LAB_QUALIFICATION_DIR/bartl-restic-0.3.0.tgz"
+CHART="$LAB_QUALIFICATION_DIR/bartl-restic-candidate.tgz"
 ```
 
-Its pinned procedure uses direct-instance values, not deployment selectors. Keep controllers alive until their applications finalize. Only afterward delete the fixture-owned namespaces/PVCs under the authorized data disposition, remove its owned DNS records, and dispose of protected fixture files. Preserve the base, shared CRDs and operator/provider identities.
+These fixture inputs use direct-instance values, not deployment selectors. Keep controllers alive until their applications finalize. Only afterward delete the fixture-owned namespaces/PVCs under the authorized data disposition, remove its owned DNS records, and dispose of protected fixture files. Preserve the base, shared CRDs and operator/provider identities.
