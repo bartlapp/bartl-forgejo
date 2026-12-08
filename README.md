@@ -12,7 +12,7 @@ New deployment: follow the recipe below. Existing deployment: [resume access](#r
 
 This procedure supports Linux amd64, Kubernetes 1.30+, one SQLite process and the selected package's native Forgejo default. Its release record owns artifact identities, qualification results, supported native data transitions and version-specific limits. The maintained package supports native 16.0.7-to-17.0.1 replacement; this is a supported data transition, not a requirement to install an older native release first. Existing and restored data enter the same native preparation and migration path; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
 
-Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik, cert-manager and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
+Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
 
 Use direnv-hooked Bash and the prepared cluster directory. Equivalent external clusters use the shared [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#use-supplied-cluster-access) procedure, without Hetzner machine fields.
 
@@ -34,9 +34,12 @@ PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-forgejo" | yq -er '.versio
 yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
   .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
   "$CHART_STAGE/bartl-forgejo/crds/forgejoapplications.yaml" >/dev/null
+jq -e '.definitions.service.properties |
+  type == "object" and (has("tls") | not)' \
+  "$CHART_STAGE/bartl-forgejo/interface.schema.json" >/dev/null
 ```
 
-These procedures require `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running`. If stable acquisition fails that interface check, stop before configuring a deployment and consult the resolved version's [release record](https://github.com/bartlapp/bartl-forgejo/releases). Continuing here requires a compatible stable artifact, not a prerelease substitution. There is no adoption of old application resources; use a separate target cluster if its shared CRD cannot safely coexist with the target API.
+These procedures require `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only chart interface without `definitions.service.properties.tls`. If stable acquisition fails either interface check, stop before configuring a deployment and consult the resolved version's [release record](https://github.com/bartlapp/bartl-forgejo/releases). Older selected releases use their matching prior procedure. Continuing here requires a compatible stable artifact, not a prerelease substitution. There is no adoption of old application resources; use a separate target cluster if its shared CRD cannot safely coexist with the target API.
 
 The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing/SSH host-key records independently of the covered failure domain. Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
 
@@ -122,7 +125,7 @@ State contains SQLite, Git/LFS, attachments, packages, releases, queues, indexes
 
 ## DNS, TLS and SSH exposure
 
-Inspect the selected ingress address and create/update only the authorized hostname record. Correct conflicting AAAA records, then require authoritative/public answers before ACME:
+Inspect the selected ingress address and create/update only the authorized hostname record. Correct conflicting AAAA records, then require authoritative/public answers before endpoint acceptance:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
@@ -132,15 +135,23 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
-Managed TLS needs cert-manager and public ports 80/443; it creates a namespace-local ACME Issuer/Certificate and renews it. Staging ACME is not browser-trusted. For **external TLS only**, set tls.managed: false before rendering, then create the declared Secret from the supplied certificate/key:
+The chart consumes an existing namespace-local Kubernetes TLS Secret; it creates no Issuer or Certificate. Prepare it before installation, including when ingress is disabled for an independent target:
 
 ```bash
+TLS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
+```
+
+For automated issuance, follow Base's [once-per-cluster DNS-01 preparation](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-dns-01-issuance), then [prepare an application certificate](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-an-application-certificate) in this workstation shell with `KUBE_CONTEXT`, `NS`, `TLS_HOST` and `TLS_SECRET` set above. Continue here after the Certificate is Ready and its Secret exists. Staging ACME needs explicitly isolated client trust.
+
+Alternatively, create the same Secret from an independently supplied certificate/key; this path does not require cert-manager:
+
+```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
   --cert="$INSTALL_DIR/tls/fullchain.pem" --key="$INSTALL_DIR/tls/key.pem"
 ```
 
-Preserve external ownership on later upgrades. The install command below derives the binding independently in managed mode; it never depends on this optional block.
+Keep certificate issuance and renewal with the selected provider. Traefik adopts updates to this Secret without a chart change.
 
 HTTP ingress does not expose SSH. The default forgejo-ssh Service is LoadBalancer port 2222; the environment must supply the load balancer and firewall reachability. K3s ServiceLB needs that node port free. Point the declared SSH hostname to that address. NodePort requires an explicit ssh.nodePort and firewall/DNS routing; ClusterIP requires a separately supplied TCP route. Native configuration advertises the selected external port. Verify actual SSH connectivity and retained host identity after installation, not only a Service object.
 
@@ -427,7 +438,7 @@ Retain `protected/identity/` and `repository/{reader,writer}` with the logical i
 | `protected/bootstrap/{username,password,email}` | First initialization only; never a restored-user reset mechanism. |
 | `protected/keycloak-admin/{username,password}` | Optional client preparation only; never Forgejo runtime or recovery credentials. |
 | `protected/app.ini` | Regenerated deployment configuration containing retained identity; protect its bytes, but do not reuse source URLs blindly. |
-| `tls/{fullchain.pem,key.pem}` | External deployment certificate/key only; managed TLS is issued on target. |
+| `tls/{fullchain.pem,key.pem}` | Independently supplied deployment certificate/key, when selected instead of target issuance. |
 
 Keep independently decryptable custody of the required instance inputs, static installation record, exact artifacts, cluster access and authorized DNS/routing access outside the covered failure and administrative domain. Use the installation's authorized encrypted store or offline medium; no company tooling or `pass` is required. Record how a successor retrieves these files to the exact paths above without relying on this workstation, cluster or Keycloak. Before handover, have that successor retrieve inputs without displaying values, restore a retained point with its reader/key, and verify useful HTTP/SSH behavior plus new work and a subsequent usable point. Chart caches, temporary Keycloak token/client work directories, bootstrap-only inputs and generated configuration are not substitutes for retained keys/history.
 
@@ -477,10 +488,6 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
     any(.status.conditions[]; .type == $condition and .status == "True" and .observedGeneration == $g)'
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
 if [ "$RUNNING" = true ]; then
-  if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS" >/dev/null; then
-    TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
-    kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-  fi
   kubectl --context "$KUBE_CONTEXT" -n "$NS" get service forgejo-ssh -o wide
   curl --retry 12 --retry-delay 2 --retry-all-errors --max-time 10 \
     --fail --silent --show-error --output /dev/null "$FORGEJO_URL"
@@ -489,11 +496,11 @@ else
 fi
 ```
 
-For a stopped installation require current-generation Stopped and no preparation or serving Pods/Jobs; the controller remains available. Stop here: skip TLS, HTTP/SSH, OIDC and useful-service acceptance until an explicit [Start](#start). After starting, repeat the running acceptance commands above without rerunning `helm install`, then continue with the checks below.
+For a stopped installation require current-generation Stopped and no preparation or serving Pods/Jobs; the controller remains available. Stop here: skip HTTP/SSH, OIDC and useful-service acceptance until an explicit [Start](#start). After starting, repeat the running acceptance commands above without rerunning `helm install`, then continue with the checks below.
 
 Require current-generation Ready and the intended native version, trusted HTTPS and actual SSH reachability. Verify the installation's agreed useful behavior through its real endpoints: authenticated clone/push and the LFS, collaboration, artifact and permission features actually used. Check retained SSH host identity. LFS returns absolute object URLs, so use the real configured hostname, not client-side URL rewriting. The broad synthetic feature matrix belongs to package qualification; a successful Helm invocation alone is not acceptance.
 
-The bounded HTTPS check also waits for ingress to observe the issued certificate; Certificate Ready alone does not prove that handoff. Every attempt verifies trust and hostname. A persistent failure stops acceptance.
+The bounded HTTPS check also waits for ingress to observe the prepared Secret. Every attempt verifies trust and hostname. A persistent failure stops acceptance.
 
 ### Verify package-owned OIDC startup
 
@@ -752,6 +759,9 @@ TARGET_PACKAGE_VERSION=$(helm show chart "$TARGET_STAGE/bartl-forgejo" | yq -er 
 yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
   .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
   "$TARGET_STAGE/bartl-forgejo/crds/forgejoapplications.yaml" >/dev/null
+jq -e '.definitions.service.properties |
+  type == "object" and (has("tls") | not)' \
+  "$TARGET_STAGE/bartl-forgejo/interface.schema.json" >/dev/null
 MATCHING_PACKAGE=$(yq -o=json '.packages // {}' "$VALUES" |
   jq -r --arg version "$TARGET_PACKAGE_VERSION" '[to_entries[] |
     select(.value.chart == "oci://ghcr.io/bartlapp/bartl-forgejo" and .value.version == $version) | .key][0] // empty')
@@ -827,6 +837,12 @@ export TARGET_NAMESPACE=forgejo-green
 export SOURCE_DEPLOYMENT SOURCE_DIR SOURCE_HOST
 INSTANCE=$(yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
 export INSTANCE
+if yq -e '.services[strenv(INSTANCE)] | has("tls")' "$VALUES" >/dev/null &&
+   [ ! -e "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
+  (set -o noclobber
+    yq '.services[strenv(INSTANCE)].tls' "$VALUES" > "$SOURCE_DIR/tls-before-replacement.yaml")
+fi
+yq -i 'del(.services[strenv(INSTANCE)].tls)' "$VALUES"
 yq -e '.packages[strenv(TARGET_PACKAGE)] == null or
   (.packages[strenv(TARGET_PACKAGE)].version == strenv(TARGET_PACKAGE_VERSION) and
    .packages[strenv(TARGET_PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-forgejo")' "$VALUES" >/dev/null
@@ -853,7 +869,7 @@ cd "$TARGET_DIR"
 }
 ```
 
-Wait for the next prompt. Keep the source-input directory and saved backup schedule available until activation succeeds. The selected deployment supplies the target's native-version and hostname intent without reusing source settings:
+Wait for the next prompt. Keep the source-input directory, saved backup schedule and any `tls-before-replacement.yaml` available until activation succeeds. The TLS-only save above happens after the final source chart operation; it preserves legacy issuance configuration for abandonment while removing only the obsolete field from the new target's inputs. The selected deployment supplies the target's native-version and hostname intent without reusing source settings:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -914,15 +930,20 @@ done
 
 Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
 
-For external TLS only, supply the target certificate/key and retain external ownership:
+For a previously chart-issued certificate, read the selected ACME server directly from the saved source configuration:
 
 ```bash
-TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
-kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
-  --cert="$INSTALL_DIR/tls/fullchain.pem" --key="$INSTALL_DIR/tls/key.pem"
+if [ -f "$SOURCE_DIR/tls-before-replacement.yaml" ] &&
+   yq -e '.managed != false' "$SOURCE_DIR/tls-before-replacement.yaml" >/dev/null; then
+  ACME_SERVER=$(yq -r '.acmeServer // "https://acme-v02.api.letsencrypt.org/directory"' \
+    "$SOURCE_DIR/tls-before-replacement.yaml")
+  export ACME_SERVER
+fi
 ```
 
-Source durable stop and target HTTP/SSH acceptance restrictions must now be enforced. For slots sharing a cluster/node, supply nonconflicting SSH LoadBalancer/NodePort assignments before installing; do not delete the retained source to free a port. Point authorized hostnames to target ingress/SSH and confirm authoritative/public answers before managed certificates:
+Prepare the target TLS Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. For previously chart-issued certificates, shared cluster-issuer preparation must use this retained `ACME_SERVER`, including staging; do not silently substitute production or rewrite an existing issuer with different choices. A saved `managed: false` means certificate provision remains external to the chart: retain that provider's preparation and renewal procedure, which may itself use cert-manager. Use the target declarations above, not a source Secret name or a one-off render with ingress enabled. Independently supplied certificate/key files use the native Secret-creation alternative without requiring an issuer.
+
+Source durable stop and target HTTP/SSH acceptance restrictions must now be enforced. For slots sharing a cluster/node, supply nonconflicting SSH LoadBalancer/NodePort assignments before installing; do not delete the retained source to free a port. Point authorized hostnames to target ingress/SSH and confirm authoritative/public answers before endpoint acceptance:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
@@ -932,7 +953,7 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
-For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before certificate-dependent waits and useful-login acceptance. Certificate Ready does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
+For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before useful-login acceptance. Certificate readiness does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
 
 ### Reconstruct and accept
 
@@ -943,15 +964,6 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,service
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/target-pvc.json"
 ```
-
-If managed-certificate readiness times out while the native application is Ready, inspect the native HTTP-01 boundary before retrying:
-
-```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get challenges.acme.cert-manager.io \
-  -o custom-columns='NAME:.metadata.name,STATE:.status.state,REASON:.status.reason'
-```
-
-A self-check 404 after moving a hostname can mean that the target resolver still selects the former address; the cluster/DNS operator must establish the actual cause. Let confirmed stale DNS expire rather than bypass it. After correcting that prerequisite, repeat the certificate wait and remaining acceptance checks above, not application creation, reconstruction or credential generation. Keep private application access closed throughout.
 
 Inspect native preparation logs, selected repository/snapshot and operation result. Require the authorized final point, intended native version and independent PVC UIDs/backing volumes. Native preparation restores the captured version, flushes native queue state and performs the supported forward migration. An empty initialization is not recovery of expected history; lookup/integrity failure does not permit it.
 
@@ -1003,7 +1015,17 @@ Enter the retained source deployment directory (the original `SOURCE_DIR`) and w
 cd "$SOURCE_DIR"
 ```
 
-At the next prompt, [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), then:
+At the next prompt, restore saved legacy TLS configuration before any source chart-backed render or upgrade:
+
+```bash
+if [ -f "$INSTALL_DIR/tls-before-replacement.yaml" ]; then
+  SOURCE_TLS=$(cat "$INSTALL_DIR/tls-before-replacement.yaml")
+  export SOURCE_TLS
+  yq -i '.services[strenv(INSTANCE)].tls = (strenv(SOURCE_TLS) | from_yaml)' "$VALUES"
+fi
+```
+
+Then [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), and restore its schedule and ingress:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
@@ -1018,17 +1040,19 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
   jq -e '.spec.running == false'
 ```
 
-Explicitly [Start](#start) the source. Verify useful HTTP/SSH behavior before restoring production DNS/routes to the source and reopening access. Remove the saved schedule and ingress files only after this succeeds.
+Explicitly [Start](#start) the source. Verify useful HTTP/SSH behavior before restoring production DNS/routes to the source and reopening access. Remove the saved schedule, ingress and `tls-before-replacement.yaml` files only after this succeeds.
 
 After successful target activation and authorized retention/data disposition, select the stopped source context and follow [Remove the release](#remove-the-release). Confirm its HTTP route and SSH Service are gone. Retain claims and supplied Secrets until separately authorized disposition.
 
 ## Change the selected endpoint
 
-Starting condition: retained context loaded, [chart-backed operation prepared](#prepare-a-chart-backed-operation), approved endpoint change, current publication complete and access restricted during the change. Set the one new hostname; retain existing identity. Prepare its authorized DNS, matching external certificate if used, and provider callbacks before applying the change below. Managed issuance needs public port 80. Update any separately overridden ssh.hostname deliberately. If removing an override, delete that field to restore package derivation rather than recording the derived hostname as a permanent choice.
+Starting condition: retained context loaded, [chart-backed operation prepared](#prepare-a-chart-backed-operation), approved endpoint change, current publication complete and access restricted during the change. Select the new hostname and an unused TLS Secret name; retain existing native identity. Prepare authorized DNS and provider callbacks. Update any separately overridden ssh.hostname deliberately. If removing a hostname override, delete that field to restore package derivation rather than recording the derived hostname as a permanent choice.
 
 ```bash
 export NEW_HOST=forgejo.acme.fke.systems
-yq -i '.operations.deployments[strenv(DEPLOYMENT)].hostname = strenv(NEW_HOST)' "$VALUES"
+export NEW_TLS_SECRET=forgejo-next-tls
+yq -i '.operations.deployments[strenv(DEPLOYMENT)].hostname = strenv(NEW_HOST) |
+  .services[strenv(INSTANCE)].ingress.tlsSecret = strenv(NEW_TLS_SECRET)' "$VALUES"
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" \
   --set-string renderMode=connections --show-only templates/connections.yaml > "$INSTALL_DIR/forgejo-connections.yaml"
@@ -1039,7 +1063,7 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
-Run [Render configuration](#render-configuration) in this same shell, preserving the selected provider/client and retained client secret. Then apply the endpoint change:
+Prepare the new Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) using these refreshed declarations. Keep the previous Secret until the endpoint change is accepted. Run [Render configuration](#render-configuration) in this same shell, preserving the selected provider/client and retained client secret. Then apply the endpoint change:
 
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
@@ -1048,13 +1072,9 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json | \
   jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$CONNECTIONS" >/dev/null; then
-  TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-fi
 ```
 
-Prepare authorized DNS and a matching external certificate, if used, before applying this change; managed issuance needs public port 80. Verify real HTTPS/SSH and LFS at the newly advertised endpoint and approved OIDC callbacks, then reopen access. Never use URL rewriting as LFS acceptance.
+Verify real HTTPS/SSH and LFS at the newly advertised endpoint and approved OIDC callbacks, then reopen access. Never use URL rewriting as LFS acceptance.
 
 ## Removal and retained-state reinstall
 

@@ -136,13 +136,27 @@ check('unresolved conflicting and credential-bearing backup locations fail', () 
   v.resolved = {backup: {bindings: {forgejo: {endpoint: 'wrong', repository: 'rest:https://backup.example/forgejo/'}}}}; rejects(v);
   for (const b of [{enabled: true}, {repository: 'rest:https://user:password@backup.example/forgejo/'}, {endpoint: 'archive', repository: 'rest:https://backup.example/forgejo/'}]) { delete v.resolved; service(v).backup = b; rejects(v); }
 });
-check('managed cert-manager TLS and independently supplied TLS are distinct', () => {
-  const v = base(); service(v).ingress = {enabled: false, className: 'edge', tlsSecret: 'git-tls'};
-  const resources = docs(v); const cert = resources.find(d => d.kind === 'Certificate'); const issuer = resources.find(d => d.kind === 'Issuer');
-  assert.equal(cert.spec.secretName, 'git-tls'); assert.deepEqual(cert.spec.dnsNames, ['forgejo.acme.example']); assert.equal(cert.spec.issuerRef.name, issuer.metadata.name); assert.equal(issuer.spec.acme.solvers[0].http01.ingress.ingressClassName, 'edge');
-  service(v).tls = {managed: false}; assert.equal(docs(v).some(d => d.kind === 'Certificate'), false);
-  service(v).ingress.enabled = true; assert.deepEqual(declaration(v).credentials.requirements.forgejo.tls.sources, ['external', 'recovered']);
-  service(v).ingress.tlsSecret = ''; rejects(v);
+check('TLS consumes a supplied Secret without owned certificate resources', () => {
+  const v = base();
+  for (const enabled of [true, false]) {
+    service(v).ingress = {enabled, className: 'edge', tlsSecret: 'git-tls'};
+    assert.equal(docs(v).some(d => ['Certificate', 'Issuer', 'ClusterIssuer'].includes(d.kind)), false);
+    assert.equal(spec(v).ingress.tlsSecret, 'git-tls');
+    const d = declaration(v);
+    assert.deepEqual(d.credentials.bindings.forgejo.tls, {secretName: 'git-tls'});
+    assert.deepEqual(d.credentials.requirements.forgejo.tls.sources, ['external', 'recovered']);
+    assert.equal(d.services.forgejo.endpoints.https.hostname, 'forgejo.acme.example');
+    assert.equal(d.services.forgejo.endpoints.https.ingressEnabled, enabled);
+    assert.equal(Object.hasOwn(d.services.forgejo.endpoints.https, 'tlsManaged'), false);
+  }
+  service(v).ingress.tlsSecret = '';
+  rejects(v); rejects(v, {mode: 'connections'});
+});
+check('obsolete TLS issuance fields are rejected in every render', () => {
+  for (const tls of [{}, {managed: true}, {managed: false}, {acmeServer: 'https://acme.example/directory'}]) {
+    const v = base(); service(v).tls = tls;
+    for (const mode of ['deployment', 'connections', 'configuration']) rejects(v, {mode});
+  }
 });
 check('native SSH Service exposes only serving pods and advertises explicit NodePort', () => {
   const v = base(); let ssh = docs(v).find(d => d.kind === 'Service' && d.metadata.name === 'forgejo-ssh');

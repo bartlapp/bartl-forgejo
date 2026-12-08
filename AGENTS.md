@@ -67,17 +67,17 @@ Offline checks: `go test ./...` and `node tests/chart.mjs`. Native recipes remai
 
 The proof host also needs native Restic 0.19.1 to read back published recovery-point manifests with scoped reader credentials. Completed Kubernetes Jobs are disposable; their retention is not an acceptance requirement.
 
-Supply fresh K3s with enforcing NetworkPolicy, Traefik/cert-manager/default filesystem storage, administrator kubeconfig, Node.js 22+, Helm supporting `--wait=legacy`, kubectl, yq v4, OpenSSL, dig, Git/LFS, OpenSSH and sha256sum. Three distinct deSEC hostnames must resolve only to the lab IPv4, with no AAAA; permit ACME HTTP, HTTPS, SSH NodePorts and pod access to the proof proxy. Setup verifies DNS and checksums Keycloak 0.8.0/Restic 0.3.0 archives. It refuses existing directories/namespaces and is not an existing-installation operator interface.
+Supply fresh K3s with enforcing NetworkPolicy, Traefik/cert-manager/default filesystem storage, administrator kubeconfig, Node.js 22+, Helm supporting `--wait=legacy`, kubectl, yq v4, OpenSSL, dig, Git/LFS, OpenSSH and sha256sum. Three distinct deSEC hostnames must resolve only to the lab IPv4, with no AAAA; permit ACME HTTP for the pinned fixtures, HTTPS, SSH NodePorts and pod access to the proof proxy. Setup verifies DNS and checksums Keycloak 0.8.0/Restic 0.3.0 archives. It refuses existing working directories and fixture workloads/claims; only the three Forgejo namespaces with prepared TLS material exist beforehand. It is not an existing-installation operator interface.
 
 When the same compatible backup fixture must serve an independent standalone target, set `BARTL_BACKUP_HOST` to a fourth distinct, authorized DNS name and supply `CLIENT_CA_BUNDLE`. Setup then uses the released Restic package's managed HTTPS route instead of its cluster-internal-only route. DNS preflight includes that name; under `acme.fke.systems` it uses LE staging and the supplied client trust. This is fixture exposure, not a Forgejo dependency on another Bartl package or permission to weaken TLS.
 
-Setup waits for Keycloak's managed certificate and current-generation application Ready before creating its synthetic realm. A successful token response during bootstrap is not that readiness boundary. Failed setup must be reconciled and its owned fixture removed through the package finalization procedures before a fresh run; do not replay realm creation over uncertain state.
+The pinned Keycloak and Restic fixtures retain their released managed-TLS interface. Setup waits for Keycloak's certificate and current-generation application Ready before creating its synthetic realm. The new Forgejo candidate consumes prepared Secrets instead. A successful token response during bootstrap is not the application readiness boundary. Failed setup must be reconciled and its owned fixture removed through the package finalization procedures before a fresh run; do not replay realm creation over uncertain state.
 
 Create the synthetic identity through Keycloak's native user API after creating its realm, rather than embedding it in realm import. Native creation supplies the standard default-role grant needed for account security and MFA self-service; it does not grant realm administration.
 
 The proof supports a fresh cluster without a Forgejo CRD: it installs the shipped definition, waits for Established and creates the full v1alpha2 Application with explicit running intent and Helm ownership metadata before Helm installation. Missing-API detection distinguishes confirmed CRD absence from failed observation. An older management API is refused, not migrated or adopted.
 
-For `acme.fke.systems`, first prepare the [isolated public-plus-staging CA bundle](../bartl-app/docs/reference-installation/README.md#prepare-test-client-trust) and supply its absolute path as `CLIENT_CA_BUNDLE`. Setup selects LE staging for all public fixture services and supplies native Forgejo client trust. Before setup, export `NODE_EXTRA_CA_CERTS="$CLIENT_CA_BUNDLE"`, `CURL_CA_BUNDLE="$CLIENT_CA_BUNDLE"` and `GIT_SSL_CAINFO="$CLIENT_CA_BUNDLE"`. Keep these exports confined to the qualification shell. The proof's combined bundle adds only its private fault-proxy CA; it does not modify system trust. Fresh real-browser OIDC acceptance with isolated staging trust remains a separate required check.
+For `acme.fke.systems`, first prepare the [isolated public-plus-staging CA bundle](../bartl-app/docs/reference-installation/README.md#prepare-test-client-trust) and supply its absolute path as `CLIENT_CA_BUNDLE`. Setup selects LE staging for the pinned public fixture services and supplies native Forgejo client trust. Select compatible trust for the independently prepared Forgejo certificates too. Before setup, export `NODE_EXTRA_CA_CERTS="$CLIENT_CA_BUNDLE"`, `CURL_CA_BUNDLE="$CLIENT_CA_BUNDLE"` and `GIT_SSL_CAINFO="$CLIENT_CA_BUNDLE"`. Keep these exports confined to the qualification shell. The proof's combined bundle adds only its private fault-proxy CA; it does not modify system trust. Fresh real-browser OIDC acceptance with isolated staging trust remains a separate required check.
 
 ```bash
 export BARTL_FORGEJO_LAB=hetzner BARTL_FORGEJO_DISPOSABLE_CLUSTER=yes
@@ -88,6 +88,36 @@ export BARTL_KEYCLOAK_HOST=keycloak.lab.example.org
 export BARTL_LAB_IPV4=REPLACE_WITH_LAB_PUBLIC_IPV4
 export LAB_QUALIFICATION_DIR=/home/runner/qualification
 export BARTL_FORGEJO_CHART=/srv/retained/forgejo-candidate/bartl-forgejo-NEW_VERSION.tgz
+```
+
+This deSEC fixture uses independently supplied certificate chains and keys, not Base's united-domains DNS-01 procedure. Before setup, retain files under an absolute protected directory with `blue/`, `green/` and `empty/` subdirectories, each containing `fullchain.pem` and `key.pem`. Blue and empty certificates must cover `BARTL_FORGEJO_HOST`; green must cover `BARTL_FORGEJO_TARGET_HOST`. Supply a complete `CLIENT_CA_BUNDLE` that trusts these certificates and the pinned fixture services. The independent certificate supplier owns issuance and renewal; do not create competing per-namespace issuers for the shared blue/empty hostname.
+
+In the workstation shell with target cluster access, the hostname inputs above and the same retained candidate archive, set `KUBE_CONTEXT` to the lab context and create the three declared Secrets from these files:
+
+```bash
+set -euo pipefail
+FORGEJO_TLS_DIR=/absolute/path/to/protected/forgejo-tls
+for SLOT in blue green empty; do
+  NS="forgejo-$SLOT"
+  TLS_HOST="$BARTL_FORGEJO_HOST"
+  if [ "$SLOT" = green ]; then TLS_HOST="$BARTL_FORGEJO_TARGET_HOST"; fi
+  TLS_CERT="$FORGEJO_TLS_DIR/$SLOT/fullchain.pem"
+  TLS_KEY="$FORGEJO_TLS_DIR/$SLOT/key.pem"
+  openssl verify -CAfile "$CLIENT_CA_BUNDLE" -untrusted "$TLS_CERT" \
+    -verify_hostname "$TLS_HOST" "$TLS_CERT"
+  TLS_SECRET=$(helm template forgejo "$BARTL_FORGEJO_CHART" -n "$NS" \
+    --set-string installation=forgejo-qualification --set-string "services.forgejo.hostname=$TLS_HOST" \
+    --set services.forgejo.ingress.enabled=false --set-string renderMode=connections \
+    --show-only templates/connections.yaml | yq -er '.credentials.bindings.forgejo.tls.secretName')
+  kubectl --context "$KUBE_CONTEXT" create namespace "$NS"
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
+    --cert="$TLS_CERT" --key="$TLS_KEY"
+done
+```
+
+Keep the original certificate/key files independently available; never copy live Secrets between namespaces. Do not enable ingress for certificate preparation. Then return to the Linux proof host shell with the exported lab inputs above:
+
+```bash
 bash tests/setup-lab.sh
 export NODE_EXTRA_CA_CERTS="$LAB_QUALIFICATION_DIR/client-ca.pem"
 node tests/package-proof.mjs --lab "$LAB_QUALIFICATION_DIR/lab.json" \

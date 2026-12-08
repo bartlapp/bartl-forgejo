@@ -15,7 +15,7 @@ const publicBackupHost = process.env.BARTL_BACKUP_HOST;
 const clientCABundle = process.env.CLIENT_CA_BUNDLE;
 const staging = [host, targetHost, keycloakHost, publicBackupHost].some(name =>
   name === 'acme.fke.systems' || name?.endsWith('.acme.fke.systems'));
-const tls = staging ? { acmeServer: 'https://acme-staging-v02.api.letsencrypt.org/directory' } : {};
+const fixtureTLS = staging ? { acmeServer: 'https://acme-staging-v02.api.letsencrypt.org/directory' } : {};
 const resticChart = join(root, 'bartl-restic-0.3.0.tgz');
 const keycloakChart = join(root, 'bartl-keycloak-0.8.0.tgz');
 const namespaces = ['forgejo-blue', 'forgejo-green', 'forgejo-empty', 'forgejo-backup', 'forgejo-keycloak'];
@@ -121,7 +121,7 @@ async function backend() {
   await ksecret('forgejo-backup', 'repository-admin', credentials.admin);
   const values = { installation: 'forgejo-qualification', instance: 'restic', services: { restic: {
     release: '0.3.0', hostname: backendHost, replicas: 1, existingClaim: 'repository', tlsSecret: 'repository-tls',
-    tls: { managed: !!publicBackupHost, ...tls }, ingress: { enabled: !!publicBackupHost },
+    tls: { managed: !!publicBackupHost, ...fixtureTLS }, ingress: { enabled: !!publicBackupHost },
     repositories: [{ name: 'forgejo', authSecret: 'forgejo-repository-auth', passwordSecret: 'repository-key' }] } } };
   await file(path('values.json'), JSON.stringify(values, null, 2));
   await command('helm', ['upgrade', '--install', 'backup', resticChart, '-n', 'forgejo-backup', '-f', path('values.json'), '--wait=legacy', '--timeout=5m']);
@@ -137,7 +137,7 @@ async function keycloak() {
   await ksecret(namespace, 'keycloak-bootstrap', { username: 'admin', password });
   await file(join(root, 'keycloak-admin.json'), JSON.stringify({ username: 'admin', password }));
   const values = { installation: 'forgejo-qualification', instance: 'keycloak', services: { keycloak: {
-    release: '0.8.0', hostname: keycloakHost, tls,
+    release: '0.8.0', hostname: keycloakHost, tls: fixtureTLS,
     database: { secretName: 'keycloak-database', adminSecretName: 'keycloak-database-admin', size: '5Gi' }, bootstrapAdminSecret: 'keycloak-bootstrap',
     ingress: { enabled: true, className: 'traefik', tlsSecretName: 'keycloak-tls', controllerNamespace: 'kube-system', administratorSourceRanges: [] } } } };
   await file(join(root, 'keycloak.values.json'), JSON.stringify(values, null, 2));
@@ -223,20 +223,34 @@ async function main() {
     throw new Error('Start setup with NODE_EXTRA_CA_CERTS=$CLIENT_CA_BUNDLE for verified Keycloak HTTPS');
   }
   process.umask(0o077);
-  // This is a fresh-setup tool, not a destructive reset or reconciliation tool.
-  // Existing directory/namespace causes refusal, never deletion or credential rotation.
+  // Forgejo namespaces contain only operator-prepared TLS material.
+  // Everything else remains fresh; never rotate credentials or reset a lab.
   await mkdir(root, { mode: 0o700 });
   await chmod(root, 0o700);
   await mkdir(join(root, 'private-logs'), { mode: 0o700 });
   for (const ns of namespaces) {
     const result = await command('kubectl', ['get', 'namespace', ns, '--ignore-not-found', '-o', 'name']);
-    if (result.out.length) throw new Error(`Namespace ${ns} already exists; fresh lab required`);
+    if (['forgejo-blue', 'forgejo-green', 'forgejo-empty'].includes(ns)) {
+      if (!result.out.length) throw new Error(`Prepare namespace ${ns} and its TLS Secret through the shared Base certificate recipe first`);
+      const existing = await kubectl('-n', ns, 'get', 'all,pvc', '-o', 'name');
+      if (existing.out.length) throw new Error(`Namespace ${ns} contains workloads or claims; fresh lab required`);
+      const hostname = ns === 'forgejo-green' ? targetHost : host;
+      const connections = await declaration(process.env.BARTL_FORGEJO_CHART, 'forgejo', ns, {
+        installation: 'forgejo-qualification', services: { forgejo: { hostname, ingress: { enabled: false } } },
+      });
+      const binding = connections.credentials.bindings.forgejo.tls.secretName;
+      const material = await kubectl('-n', ns, 'get', 'secret', binding, '-o', 'json');
+      const supplied = JSON.parse(material.out);
+      if (supplied.type !== 'kubernetes.io/tls' || !supplied.data?.['tls.crt'] || !supplied.data?.['tls.key']) {
+        throw new Error(`Namespace ${ns} needs populated Kubernetes TLS Secret ${binding}`);
+      }
+    } else if (result.out.length) throw new Error(`Namespace ${ns} already exists; fresh lab required`);
   }
   await dns();
   await kubectl('-n', 'cert-manager', 'rollout', 'status', 'deployment/cert-manager', '--timeout=5m');
   await releasedChart('bartl-restic', '0.3.0', '57feb5b39b325e3972fe9a9c870cd6c0c5fe54f2f91faba8b4b1652fb4918253');
   await releasedChart('bartl-keycloak', '0.8.0', '996f547c465c6f0e74b9cb2f0fcb8d71cbf48305a5334d251c25e779a7e1d788');
-  for (const namespace of namespaces) await apply({ apiVersion: 'v1', kind: 'Namespace', metadata: { name: namespace } });
+  for (const namespace of ['forgejo-backup', 'forgejo-keycloak']) await apply({ apiVersion: 'v1', kind: 'Namespace', metadata: { name: namespace } });
   const roles = await backend();
   const oidc = await keycloak();
   const proxyTLS = { cert: join(root, 'proxy.crt'), key: join(root, 'proxy.key') };
@@ -266,7 +280,7 @@ async function main() {
     await ksecret(namespace, 'forgejo-backup-reader', roles.reader);
     await ksecret(namespace, 'forgejo-backup-writer', roles.writer);
     const values = { installation: 'forgejo-qualification', instance: 'forgejo', services: { forgejo: {
-      hostname: slotHost, version: '16.0.7', tls,
+      hostname: slotHost, version: '16.0.7',
       claims: { state: 'forgejo-state', staging: 'forgejo-capture' }, configurationSecret: 'forgejo-configuration', bootstrapSecret: 'forgejo-bootstrap',
       backup: { repository: backupURL, readerSecret: 'forgejo-backup-reader', writerSecret: 'forgejo-backup-writer' },
       oidc: { issuer: oidc.issuer, name: 'Keycloak' },
