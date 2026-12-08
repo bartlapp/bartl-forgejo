@@ -1,6 +1,6 @@
 version: "17.0.1"
 controller:
-  image: ghcr.io/bartlapp/bartl-forgejo-controller@sha256:52e6a54c05059e4bf44937931f2cc4267f0139a17b9c1bc2d867b567414f969a
+  image: ghcr.io/bartlapp/bartl-forgejo-controller@sha256:7e3fe7c7a74ec8ac2a80410b26156101d2d6df254a2f5f3c495adc9762429d6c
   imagePullPolicy: IfNotPresent
   resources:
     requests:
