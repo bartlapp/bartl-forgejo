@@ -2,6 +2,7 @@
 // Offline package interface: no cluster, registry, credentials or preparation tooling.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const chart = process.env.FORGEJO_CHART || fileURLToPath(new URL('../chart', import.meta.url));
 const metadata = spawnSync(process.env.HELM || 'helm', ['show', 'chart', chart], {encoding: 'utf8'});
@@ -130,6 +131,26 @@ check('external and composed backups preserve operation bindings with shared app
   service(v).backup = {endpoint: 'archive'}; v.resolved = {backup: {bindings: {forgejo: {endpoint: 'archive', repository: 'rest:https://archive.example/forgejo/', readerSecret: 'reader', writerSecret: 'writer'}, other: 'ignored'}}};
   const b = spec(v).backup; assert.equal(b.readerSecret, 'reader'); assert.equal(b.writerSecret, 'writer'); assert.equal(b.endpoint, undefined); assert.equal(b.enabled, undefined);
   service(v).backup.enabled = false; assert.equal(declaration(v).credentials.requirements.forgejo.backupReader, undefined);
+});
+check('README credential recipes select unique Secret names without null', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const expressions = [...readme.matchAll(/BACKUP_SECRETS=\$\(yq -er '([^']+)' "\$CONNECTIONS"\)/g)].map(match => match[1]);
+  assert.equal(expressions.length, 3, 'installation, composition and recovery recipes must be checked');
+  for (const [overrides, expected] of [
+    [{}, ['forgejo-backup']],
+    [{readerSecret: 'recovery-access', writerSecret: 'capture-access'}, ['recovery-access', 'capture-access']],
+  ]) {
+    const v = base();
+    service(v).backup = {repository: 'rest:https://backup.example/forgejo/', ...overrides};
+    const input = JSON.stringify(declaration(v));
+    for (const expression of expressions) {
+      const selected = spawnSync(process.env.YQ || 'yq', ['-er', expression], {
+        input, encoding: 'utf8', env: {...process.env, INSTANCE: 'forgejo'},
+      });
+      assert.equal(selected.status, 0, selected.stderr);
+      assert.deepEqual(selected.stdout.trim().split('\n'), expected);
+    }
+  }
 });
 check('manual-only backup omits the CRD-constrained schedule', () => {
   const v = base(); service(v).backup = {repository: 'rest:https://backup.example/forgejo/'};

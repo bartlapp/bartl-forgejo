@@ -195,8 +195,8 @@ Put the supplied `password` (independent repository encryption key), `username`,
 Create the declared runtime Secret bindings when backup is selected. Defaults use one Secret; explicit distinct names remain supported and receive the same repository credential:
 
 ```bash
-BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
-  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+BACKUP_SECRETS=$(yq -er '.credentials.bindings[strenv(INSTANCE)] |
+  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
 while IFS= read -r BACKUP_SECRET; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
     --from-file="$INSTALL_DIR/repository/"
@@ -336,8 +336,8 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
-  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+BACKUP_SECRETS=$(yq -er '.credentials.bindings[strenv(INSTANCE)] |
+  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
 while IFS= read -r BACKUP_SECRET; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
     --from-file="$INSTALL_DIR/repository/"
@@ -920,8 +920,8 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-BACKUP_SECRETS=$(yq -er '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
-  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
+BACKUP_SECRETS=$(yq -er '.credentials.bindings[strenv(INSTANCE)] |
+  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
 while IFS= read -r BACKUP_SECRET; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
     --from-file="$INSTALL_DIR/repository/"
