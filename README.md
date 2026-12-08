@@ -904,10 +904,22 @@ fi
 if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
   cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
 fi
-cp -R "$SOURCE_DIR/repository" "$INSTALL_DIR/repository"
+REPOSITORY_INPUTS="$SOURCE_DIR/repository"
+if [ ! -f "$REPOSITORY_INPUTS/password" ] && [ -d "$REPOSITORY_INPUTS/writer" ]; then
+  REPOSITORY_INPUTS="$REPOSITORY_INPUTS/writer"
+fi
+mkdir "$INSTALL_DIR/repository"
+for key in password username restPassword; do
+  cp "$REPOSITORY_INPUTS/$key" "$INSTALL_DIR/repository/$key"
+done
+if [ -f "$REPOSITORY_INPUTS/ca.crt" ]; then
+  cp "$REPOSITORY_INPUTS/ca.crt" "$INSTALL_DIR/repository/ca.crt"
+fi
 ```
 
 Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own append-only transport credential and encryption key under target `repository/`; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
+
+The copy accepts the current flat input directory and the older `repository/writer/` layout. It retains the selected endpoint's actual append-only username and encryption key; it does not rename a legacy endpoint account or pass administrative credentials. Missing required files stop preparation before creating an empty runtime Secret. When changing endpoints, replace these inputs with that endpoint's independently retained credential set before continuing.
 
 Refresh declarations and native configuration after the selected repository/endpoint choices:
 

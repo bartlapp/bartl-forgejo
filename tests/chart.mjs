@@ -2,8 +2,10 @@
 // Offline package interface: no cluster, registry, credentials or preparation tooling.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const chart = process.env.FORGEJO_CHART || fileURLToPath(new URL('../chart', import.meta.url));
 const metadata = spawnSync(process.env.HELM || 'helm', ['show', 'chart', chart], {encoding: 'utf8'});
 assert.equal(metadata.status, 0, metadata.stderr);
@@ -150,6 +152,27 @@ check('README credential recipes select unique Secret names without null', () =>
       assert.equal(selected.status, 0, selected.stderr);
       assert.deepEqual(selected.stdout.trim().split('\n'), expected);
     }
+  }
+});
+check('replacement imports flat and legacy append-only credential files, not directories', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const script = readme.match(/REPOSITORY_INPUTS="\$SOURCE_DIR\/repository"[\s\S]*?(?=\n```)/)?.[0];
+  assert(script, 'exercise the documented retained-input conversion');
+  for (const layout of ['flat', 'legacy', 'missing']) {
+    const root = mkdtempSync(join(tmpdir(), 'forgejo-handoff-'));
+    try {
+      const source = join(root, 'source'), target = join(root, 'target');
+      const input = join(source, 'repository', ...(layout === 'legacy' ? ['writer'] : []));
+      mkdirSync(input, {recursive: true}); mkdirSync(target);
+      const files = {password: 'independent-key', username: layout === 'legacy' ? 'writer' : 'forgejo', restPassword: 'transport-password'};
+      for (const [name, value] of Object.entries(files)) if (layout !== 'missing' || name !== 'username') writeFileSync(join(input, name), value);
+      if (layout === 'legacy') writeFileSync(join(input, 'ca.crt'), 'retained-ca');
+      const r = spawnSync('bash', ['-ec', script], {encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target}});
+      if (layout === 'missing') { assert.notEqual(r.status, 0); continue; }
+      assert.equal(r.status, 0, r.stderr);
+      for (const [name, value] of Object.entries(files)) assert.equal(readFileSync(join(target, 'repository', name), 'utf8'), value);
+      if (layout === 'legacy') assert.equal(readFileSync(join(target, 'repository', 'ca.crt'), 'utf8'), 'retained-ca');
+    } finally { rmSync(root, {recursive: true, force: true}); }
   }
 });
 check('manual-only backup omits the CRD-constrained schedule', () => {
