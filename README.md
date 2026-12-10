@@ -518,16 +518,12 @@ After installation, restore or rotation, verify fresh browser authorization-code
 
 With OIDC configured, open `FORGEJO_URL` in a fresh browser session with the selected validating trust. Select the configured provider, complete its login and required MFA, and check that the resulting Forgejo account is the intended ordinary non-administrator. Log out and repeat login; Ready alone does not test the supplied client secret. Keep local recovery-administrator credentials separately available.
 
-In that account, add the operator's supplied SSH public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then select its displayed owner and repository name below. Use the authorized SSH identity through your normal agent and SSH configuration. The authenticated cluster command displays the server fingerprint without exporting a key file. On first contact, compare it with the interactive SSH prompt before accepting; OpenSSH retains trust in your ordinary `~/.ssh/known_hosts`. Establish trust before batch checks. Do not accept a changed key merely because DNS now points elsewhere, bypass verification or create a separate known_hosts copy. Forgejo's server-owned private SSH identity remains application state preserved by backup and recovery. These commands require Git's operator name/email already configured:
+In that account, add the operator's supplied SSH public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then select its displayed owner and repository name below. Use the authorized SSH identity through your normal agent and SSH configuration. Match the selected SSH hostname and port with the intended endpoint, then accept the first presented host key interactively through the [Operator manual's global TOFU procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#native-installation-ssh). OpenSSH retains trust in your ordinary `~/.ssh/known_hosts`; establish it before batch checks. Do not accept a changed key merely because DNS now points elsewhere, bypass verification or create a separate known_hosts copy. Forgejo's server-owned private SSH identity remains application state preserved by backup and recovery. These commands require Git's operator name/email already configured:
 
 ```bash
 export GIT_OWNER=oidc-user
 export GIT_REPOSITORY=private-smoke
 GIT_REMOTE="ssh://git@$SSH_HOST:$SSH_PORT/$GIT_OWNER/$GIT_REPOSITORY.git"
-POD=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get pod -l forgejo.bartl.sh/role=app \
-  -o jsonpath='{.items[0].metadata.name}')
-kubectl --context "$KUBE_CONTEXT" -n "$NS" exec "$POD" -- \
-  cat /data/data/ssh/forgejo.ed25519.pub | ssh-keygen -lf /dev/stdin
 GIT_SSH_COMMAND='ssh -o BatchMode=no -o StrictHostKeyChecking=ask' git ls-remote "$GIT_REMOTE"
 GIT_WORK=$(mktemp -d "$INSTALL_DIR/private-git.XXXXXX")
 git -C "$GIT_WORK" init --initial-branch=main
@@ -1137,7 +1133,7 @@ A single web start with only a readiness gate also leaves an access gap. The app
 
 ## Handover and reference
 
-Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing metadata, identity dependencies, monitoring/retention responsibility and these procedures. Each successor establishes SSH trust through the authenticated fingerprint check and ordinary per-user known_hosts, without exported host keys or installation-specific trust files. Recovery inputs must be usable without the lost cluster or its Keycloak.
+Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing metadata, identity dependencies, monitoring/retention responsibility and these procedures. Each successor follows the linked Operator manual's global TOFU procedure with ordinary per-user known_hosts, without exported host keys or installation-specific trust files. Recovery inputs must be usable without the lost cluster or its Keycloak.
 
 The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OIDC registration JSON; protected identity and the supplied client secret remain external inputs. Refresh resolved bindings after provider changes.
 
