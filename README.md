@@ -41,7 +41,7 @@ jq -e '.definitions.service.properties |
 
 These procedures require `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only chart interface without `definitions.service.properties.tls`. If stable acquisition fails either interface check, stop before configuring a deployment and consult the resolved version's [release record](https://github.com/bartlapp/bartl-forgejo/releases). Older selected releases use their matching prior procedure. Continuing here requires a compatible stable artifact, not a prerelease substitution. There is no adoption of old application resources; use a separate target cluster if its shared CRD cannot safely coexist with the target API.
 
-The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing/SSH host-key records independently of the covered failure domain. Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
+The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing metadata independently of the covered failure domain. Client SSH trust belongs in the operator's ordinary `~/.ssh/known_hosts`, not exported host-key records or installation-specific files. Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
 
 ## Configure a new deployment
 
@@ -429,16 +429,16 @@ Retain `protected/identity/` and `repository/` with the logical instance across 
 
 ### Retain independently usable inputs
 
-| Files relative to `INSTALL_DIR` | Scope and lifetime |
-| --- | --- |
-| `protected/identity/{SECRET_KEY,INTERNAL_TOKEN,LFS_JWT_SECRET}` | Logical instance; preserve unchanged across replacement/recovery. |
-| `protected/client-ca/{ca-bundle.pem,SSL_CERT_FILE}` | Optional deployment-specific native client trust; preserve supplied inputs initially, then change only under the target's approved trust policy. Both files are supplied together. |
-| `repository/{password,username,restPassword,ca.crt}` | Selected repository's independent encryption key and one append-only transport credential for backup and recovery; CA optional. A secondary has its own credentials and point identity. |
-| `protected/oidc-client-secret` and retained provider/client binding | Logical-instance login dependency; preserve with restored native auth records. |
-| `protected/bootstrap/{username,password,email}` | First initialization only; never a restored-user reset mechanism. |
-| `protected/keycloak-admin/{username,password}` | Optional client preparation only; never Forgejo runtime or recovery credentials. |
-| `protected/app.ini` | Regenerated deployment configuration containing retained identity; protect its bytes, but do not reuse source URLs blindly. |
-| `tls/{fullchain.pem,key.pem}` | Independently supplied deployment certificate/key, when selected instead of target issuance. |
+| Files relative to `INSTALL_DIR`                                     | Scope and lifetime                                                                                                                                                                      |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protected/identity/{SECRET_KEY,INTERNAL_TOKEN,LFS_JWT_SECRET}`     | Logical instance; preserve unchanged across replacement/recovery.                                                                                                                       |
+| `protected/client-ca/{ca-bundle.pem,SSL_CERT_FILE}`                 | Optional deployment-specific native client trust; preserve supplied inputs initially, then change only under the target's approved trust policy. Both files are supplied together.      |
+| `repository/{password,username,restPassword,ca.crt}`                | Selected repository's independent encryption key and one append-only transport credential for backup and recovery; CA optional. A secondary has its own credentials and point identity. |
+| `protected/oidc-client-secret` and retained provider/client binding | Logical-instance login dependency; preserve with restored native auth records.                                                                                                          |
+| `protected/bootstrap/{username,password,email}`                     | First initialization only; never a restored-user reset mechanism.                                                                                                                       |
+| `protected/keycloak-admin/{username,password}`                      | Optional client preparation only; never Forgejo runtime or recovery credentials.                                                                                                        |
+| `protected/app.ini`                                                 | Regenerated deployment configuration containing retained identity; protect its bytes, but do not reuse source URLs blindly.                                                             |
+| `tls/{fullchain.pem,key.pem}`                                       | Independently supplied deployment certificate/key, when selected instead of target issuance.                                                                                            |
 
 Keep independently decryptable custody of the required instance inputs, static installation record, exact artifacts, cluster access and authorized DNS/routing access outside the covered failure and administrative domain. Use the installation's authorized encrypted store or offline medium; no company tooling or `pass` is required. Record how a successor retrieves these files to the exact paths above without relying on this workstation, cluster or Keycloak. Before handover, have that successor retrieve inputs without displaying values, restore a retained point with its append-only credential and encryption key, and verify useful HTTP/SSH behavior plus new work and a subsequent usable point. Chart caches, temporary Keycloak token/client work directories, bootstrap-only inputs and generated configuration are not substitutes for retained keys/history.
 
@@ -518,26 +518,31 @@ After installation, restore or rotation, verify fresh browser authorization-code
 
 With OIDC configured, open `FORGEJO_URL` in a fresh browser session with the selected validating trust. Select the configured provider, complete its login and required MFA, and check that the resulting Forgejo account is the intended ordinary non-administrator. Log out and repeat login; Ready alone does not test the supplied client secret. Keep local recovery-administrator credentials separately available.
 
-In that account, add the operator's supplied SSH public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then select its displayed owner and repository name below. Use an SSH client identity authorized by that account and a `known_hosts` entry verified against the independently retained server host key; do not accept a changed key merely because DNS now points elsewhere. These commands require Git's operator name/email already configured:
+In that account, add the operator's supplied SSH public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then select its displayed owner and repository name below. Use the authorized SSH identity through your normal agent and SSH configuration. The authenticated cluster command displays the server fingerprint without exporting a key file. On first contact, compare it with the interactive SSH prompt before accepting; OpenSSH retains trust in your ordinary `~/.ssh/known_hosts`. Establish trust before batch checks. Do not accept a changed key merely because DNS now points elsewhere, bypass verification or create a separate known_hosts copy. Forgejo's server-owned private SSH identity remains application state preserved by backup and recovery. These commands require Git's operator name/email already configured:
 
 ```bash
 export GIT_OWNER=oidc-user
 export GIT_REPOSITORY=private-smoke
 GIT_REMOTE="ssh://git@$SSH_HOST:$SSH_PORT/$GIT_OWNER/$GIT_REPOSITORY.git"
+POD=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get pod -l forgejo.bartl.sh/role=app \
+  -o jsonpath='{.items[0].metadata.name}')
+kubectl --context "$KUBE_CONTEXT" -n "$NS" exec "$POD" -- \
+  cat /data/data/ssh/forgejo.ed25519.pub | ssh-keygen -lf /dev/stdin
+GIT_SSH_COMMAND='ssh -o BatchMode=no -o StrictHostKeyChecking=ask' git ls-remote "$GIT_REMOTE"
 GIT_WORK=$(mktemp -d "$INSTALL_DIR/private-git.XXXXXX")
 git -C "$GIT_WORK" init --initial-branch=main
 printf 'Private work through the selected Forgejo endpoint.\n' > "$GIT_WORK/README.txt"
 git -C "$GIT_WORK" add README.txt
 git -C "$GIT_WORK" commit -m "Create private repository work"
-GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes' git -C "$GIT_WORK" push "$GIT_REMOTE" main
-GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes' git clone --branch main "$GIT_REMOTE" "$GIT_WORK/readback"
+GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' git -C "$GIT_WORK" push "$GIT_REMOTE" main
+GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' git clone --branch main "$GIT_REMOTE" "$GIT_WORK/readback"
 cmp "$GIT_WORK/README.txt" "$GIT_WORK/readback/README.txt"
 ```
 
-Read the commit and file in the authenticated browser, create an issue and confirm that a separate anonymous browser session cannot read the private repository. Retain the selected repository and verified host identity for post-restart checks. After [Start](#start) or [Restart](#restart), repeat fresh provider login, read the same private repository and issue, and fetch through the same strict SSH path:
+Read the commit and file in the authenticated browser, create an issue and confirm that a separate anonymous browser session cannot read the private repository. Keep the selected repository and ordinary known_hosts entry for post-restart checks. After [Start](#start) or [Restart](#restart), repeat fresh provider login, read the same private repository and issue, and fetch through the same strict SSH path:
 
 ```bash
-GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes' git -C "$GIT_WORK/readback" fetch origin
+GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' git -C "$GIT_WORK/readback" fetch origin
 git -C "$GIT_WORK/readback" show origin/main:README.txt
 ```
 
@@ -1132,7 +1137,7 @@ A single web start with only a readiness gate also leaves an access gap. The app
 
 ## Handover and reference
 
-Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing/host-key records, identity dependencies, monitoring/retention responsibility and these procedures. Recovery inputs must be usable without the lost cluster or its Keycloak.
+Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing metadata, identity dependencies, monitoring/retention responsibility and these procedures. Each successor establishes SSH trust through the authenticated fingerprint check and ordinary per-user known_hosts, without exported host keys or installation-specific trust files. Recovery inputs must be usable without the lost cluster or its Keycloak.
 
 The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OIDC registration JSON; protected identity and the supplied client secret remain external inputs. Refresh resolved bindings after provider changes.
 
