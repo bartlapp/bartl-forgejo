@@ -830,6 +830,7 @@ For the inventory-backed path, retain the final source point and public identiti
 
 ```bash
 # Retain native source handoff (no source API access).
+set -euo pipefail
 : "${SOURCE_DEPLOYMENT:?Select the retained source deployment}"
 : "${TARGET_DEPLOYMENT:?Select the approved target deployment key}"
 : "${RETIRED_AT:?Use the actual confirmed source retirement time, not the recording time}"
@@ -1012,6 +1013,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,service
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/target-pvc.json"
 # Retain the native preparation receipt before later operations replace status.operation.
+set -euo pipefail
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods -o json |
   jq -e --arg job "$(jq -er '.status.operation.jobUID' "$INSTALL_DIR/recovery-result.json")" '
     [.items[] | select(any(.metadata.ownerReferences[]?; .uid == $job)) |
@@ -1046,14 +1048,16 @@ After the preceding checks, inspect the configured native effect inventory (mail
 Observe the current application and claims after acceptance, including after a supported retained-state reinstall. Keep these separate from the original reconstruction evidence:
 
 ```bash
+set -euo pipefail
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json > "$INSTALL_DIR/accepted-application.json"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/accepted-pvc.json"
 ```
 
-The producer checks the original selected snapshot, then bridges to the current application through unchanged logical identity, claim names, PVC UIDs and backing PV names. A supported retained-state reinstall may change the application UID, not rebind storage or adopt different claims. The current backup must belong to that current UID. Record the current application UID, not the retired reconstruction CR's UID.
+The producer checks the original selected snapshot, then bridges to the current application through unchanged logical identity, claim names and PVC UIDs. An originally bound claim must retain its backing PV name. Only the original staging claim may go from Pending with no bound PV to Bound on its first PV; its PVC UID must remain unchanged. Current claims must be Bound with nonempty PV names. A supported retained-state reinstall may change the application UID, not rebind storage or adopt different claims. The current backup must belong to that current UID. Record the current application UID, not the retired reconstruction CR's UID.
 
 ```bash
 # Record native accepted or already-active target (no source API access).
+set -euo pipefail
 RECOVERY_APPLICATION=${RECOVERY_APPLICATION:-"$INSTALL_DIR/recovery-result.json"}
 RECOVERY_PVCS=${RECOVERY_PVCS:-"$INSTALL_DIR/target-pvc.json"}
 RECOVERY_RECEIPT=${RECOVERY_RECEIPT:-"$INSTALL_DIR/recovery-receipt.json"}
@@ -1079,16 +1083,23 @@ jq -en --slurpfile original "$RECOVERY_APPLICATION" \
   $original[0] as $old | $current[0] as $new |
   def claims: [.spec.claim,.spec.stagingClaim] | sort;
   def bindings($names): [.items[] | select(.metadata.name as $name | $names | index($name)) |
-    {claim:.metadata.name,uid:.metadata.uid,volume:.spec.volumeName}] | sort_by(.claim);
+    {claim:.metadata.name,uid:.metadata.uid,volume:.spec.volumeName,phase:.status.phase}] | sort_by(.claim);
   ($old | claims) as $names |
   ($before[0] | bindings($names)) as $oldVolumes |
   ($after[0] | bindings($names)) as $newVolumes |
   $new.apiVersion == $old.apiVersion and $new.kind == $old.kind and
   $new.metadata.name == $old.metadata.name and $new.metadata.namespace == $old.metadata.namespace and
   $new.spec.identity == $old.spec.identity and ($new | claims) == $names and
-  ($oldVolumes | length) == ($names | length) and $newVolumes == $oldVolumes and
-  all($newVolumes[]; (.uid | type == "string" and length > 0) and
-    (.volume | type == "string" and length > 0))' >/dev/null
+  ($oldVolumes | length) == ($names | length) and ($newVolumes | length) == ($names | length) and
+  all($oldVolumes[]; . as $prior |
+    [$newVolumes[] | select(.claim == $prior.claim)] as $matches |
+    ($matches | length) == 1 and
+    ($matches[0] | .uid == $prior.uid and (.uid | type == "string" and length > 0) and
+      .phase == "Bound" and (.volume | type == "string" and length > 0) and
+      (if ($prior.volume | type == "string" and length > 0) then .volume == $prior.volume
+       else $prior.claim == $old.spec.stagingClaim and $prior.phase == "Pending" and
+         ($prior.volume == null or $prior.volume == "")
+       end)))' >/dev/null
 jq -e --arg instance "$INSTANCE" --arg installation "$INSTALLATION" '
   .spec.identity == {instance:$instance,installation:$installation} and .status.backup.success == true' \
   "$INSTALL_DIR/backup-result.json" >/dev/null
@@ -1144,6 +1155,7 @@ An earlier isolated rehearsal may use a deployment-local candidate hostname and 
 
 ```bash
 # Read native recovery handoff in a fresh shell (no receipts or source API).
+set -euo pipefail
 : "${VALUES:?Select the independently retained installation.yaml}"
 : "${INSTANCE:?Select the logical application instance}"
 HANDOFF=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)]' "$VALUES")
@@ -1163,6 +1175,7 @@ Load the printed target deployment's [retained context](#load-retained-context),
 
 ```bash
 # Record native confirmed activation from retained acceptance (no receipt files).
+set -euo pipefail
 INSTANCE="$INSTANCE" DEPLOYMENT="$DEPLOYMENT" yq -e '
   .operations.recovery.handoffs[strenv(INSTANCE)].intendedTarget == strenv(DEPLOYMENT) and
   .operations.recovery.handoffs[strenv(INSTANCE)].target.deployment == strenv(DEPLOYMENT) and
