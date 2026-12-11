@@ -86,7 +86,7 @@ cd "$DEPLOYMENT_DIR"
 }
 ```
 
-Wait for the next prompt: the selector loads the recorded deployment and chart path. Use the selected chart's native default and a hostname derived from `dns.root`. Set optional hostname, claim, SSH/TLS or dependency choices before rendering; native-version overrides belong only to a deliberate supported transition:
+Wait for the next prompt: the selector loads the recorded deployment and chart path. After the creation block above has initialized the service entry, set optional hostname, claim, SSH/TLS and backup schedule/time-zone choices; do not precreate an entry before that block. Select identity and repository inputs at [Optional external dependencies](#optional-external-dependencies), after this initial rendering. Use the selected chart's native default and a hostname derived from `dns.root`; native-version overrides belong only to a deliberate supported transition:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -159,6 +159,8 @@ HTTP ingress does not expose SSH. The default forgejo-ssh Service is LoadBalance
 
 ## Optional external dependencies
 
+Choose at most one identity source and one backup source: the direct blocks below or their [composed provider branches](#optional-composition-with-keycloak-and-restic). Skip unselected dependencies; do not apply a direct issuer/repository and a composed binding together.
+
 For external OIDC, choose the provider-supplied issuer and render its client/callback requirements:
 
 ```bash
@@ -177,7 +179,9 @@ yq '.oidc.requests[strenv(INSTANCE)]' "$CONNECTIONS"
 
 Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Retain the supplied secret without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. On empty native state, omitting OIDC keeps local-only access and adds no identity-provider dependency. Omitting it later does not delete or disable preserved native sources or account links. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
 
-For backup, supply a dedicated initialized HTTPS Restic repository and independently retained scoped inputs. [Restic's handoff](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) supplies compatible files; an external service is sufficient:
+### External backup
+
+For backup, supply a dedicated initialized HTTPS Restic repository and independently retained scoped inputs. An external service is sufficient. For an existing Bartlized Restic deployment use [Compose with an existing Restic](#compose-with-an-existing-restic) instead of this direct URL block.
 
 ```bash
 export REPOSITORY_URL=rest:https://backup.example.org/forgejo/
@@ -191,6 +195,10 @@ FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$C
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
+
+#### Supply repository credentials
+
+For Bartlized Restic, keep this consumer terminal at this checkpoint. In a separate terminal [resume the selected Restic deployment](https://github.com/bartlapp/bartl-restic/blob/main/README.md#resume-an-existing-deployment), then follow [Connect an application](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) in the README matching its recorded package version. Select this consumer's `DEPLOYMENT` as `CONSUMER_DEPLOYMENT` and the selected repository as `REPOSITORY`. Return here after its scoped handoff; do not generate replacement credentials or run `restic init`. Compatible external credentials can be supplied directly.
 
 Put the supplied `password` (independent repository encryption key), `username`, `restPassword` and optional `ca.crt` in `"$INSTALL_DIR/repository/"`. Use one repository-scoped append-only transport credential for both backup and recovery; for native rest-server with `--private-repos --append-only`, its username is exactly the repository name (`forgejo` above). Restore retained inputs for existing history; never regenerate existing-history keys. `backupReader`/`readerSecret` and `backupWriter`/`writerSecret` name operation bindings, not different permissions. Destructive maintenance uses separately authorized filesystem access at the backup service, not an HTTP administrator account.
 
@@ -216,10 +224,21 @@ First operate the selected providers through their own release READMEs. Do not c
 For Keycloak instead of direct oidc.issuer, select its retained deployment and declaration file:
 
 ```bash
-export KC_DEPLOYMENT=keycloak
-export KC_CONNECTIONS="$WORK_DIR/clusters/cluster-1/applications/keycloak/connections.yaml"
+export KC_DEPLOYMENT="${KC_DEPLOYMENT:-keycloak}"
 KC_INSTANCE=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].instance' "$VALUES")
+KC_CLUSTER=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].cluster' "$VALUES")
+KC_DIR="$WORK_DIR/clusters/$KC_CLUSTER/applications/$KC_INSTANCE"
+if [ "$KC_DEPLOYMENT" != "$KC_INSTANCE" ]; then
+  KC_DIR="$KC_DIR/deployments/$KC_DEPLOYMENT"
+fi
 export KC_INSTANCE
+KC_CONNECTIONS="$KC_DIR/connections.yaml"
+printf 'cd %q\n' "$KC_DIR"
+```
+
+Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Keycloak deployment. Follow its [Prepare the recorded chart for Helm operations](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations) procedure in the matching version-bound README. This refreshes the declaration at `KC_CONNECTIONS` without reinstalling Keycloak. Return to this unchanged consumer shell only after preparation succeeds:
+
+```bash
 yq -i '.services[strenv(INSTANCE)].identityProvider = strenv(KC_INSTANCE)' "$VALUES"
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" \
@@ -240,7 +259,19 @@ yq -i '.resolved.oidc.bindings[strenv(INSTANCE)] = {
 
 ### Provision the native Keycloak client
 
-The provider binding must match identityProvider. Use a current authorized master-realm administrator with admin-cli password grant and realm/client creation/read/secret access. Supply its files under protected/keycloak-admin. It is preparation-only, never a Forgejo runtime credential.
+The provider binding must match `identityProvider`; refresh it when provider choices change. Supply a current authorized master-realm administrator at `$INSTALL_DIR/protected/keycloak-admin/{username,password}`, with usable `admin-cli` password grant, realm/client creation/read/secret access and no interactive required actions. Use independently retained current credentials, not obsolete bootstrap inputs. They are preparation-only, never a Forgejo runtime credential.
+
+If the consumer's administrator files are not already supplied, retrieve the current credential from independent custody. For an unchanged initial administrator, its retained directory is `$KC_DIR/credentials/bootstrap`; after rotation or replacement, select the directory holding the authorized current administrator instead. Do not query or reset runtime Secrets to recover an obsolete bootstrap password:
+
+```bash
+export KC_ADMIN_INPUTS="${KC_ADMIN_INPUTS:-$KC_DIR/credentials/bootstrap}"
+mkdir -p "$INSTALL_DIR/protected/keycloak-admin"
+(
+  set -o noclobber
+  cat "$KC_ADMIN_INPUTS/username" > "$INSTALL_DIR/protected/keycloak-admin/username"
+  cat "$KC_ADMIN_INPUTS/password" > "$INSTALL_DIR/protected/keycloak-admin/password"
+)
+```
 
 If this provider's HTTPS endpoint needs a supplied private/staging root, select its complete trusted PEM bundle for native curl in this shell before the commands below:
 
@@ -316,14 +347,25 @@ Configure users and MFA through native Keycloak administration. Provider registr
 
 ### Compose with an existing Restic
 
-Starting condition: no direct repository override, scoped inputs already supplied through [Restic's handoff](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application), and a dedicated admitted repository. Select the provider's retained deployment and current declarations:
+Starting condition: no direct repository override and a dedicated admitted repository. Select the provider's retained deployment and derive its current declaration path from the retained placement. Supply scoped credentials at the shared handoff after this block:
 
 ```bash
-export RESTIC_DEPLOYMENT=restic
-export RESTIC_CONNECTIONS="$WORK_DIR/clusters/cluster-1/applications/restic/restic-connections.yaml"
-export REPOSITORY_NAME=forgejo
+export RESTIC_DEPLOYMENT="${RESTIC_DEPLOYMENT:-restic}"
+export REPOSITORY_NAME="${REPOSITORY_NAME:-forgejo}"
 RESTIC_INSTANCE=$(yq -er '.deployments[strenv(RESTIC_DEPLOYMENT)].instance' "$VALUES")
+RESTIC_CLUSTER=$(yq -er '.deployments[strenv(RESTIC_DEPLOYMENT)].cluster' "$VALUES")
+RESTIC_DIR="$WORK_DIR/clusters/$RESTIC_CLUSTER/applications/$RESTIC_INSTANCE"
+if [ "$RESTIC_DEPLOYMENT" != "$RESTIC_INSTANCE" ]; then
+  RESTIC_DIR="$RESTIC_DIR/deployments/$RESTIC_DEPLOYMENT"
+fi
 export RESTIC_INSTANCE
+RESTIC_CONNECTIONS="$RESTIC_DIR/restic-connections.yaml"
+printf 'cd %q\n' "$RESTIC_DIR"
+```
+
+Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Restic deployment. Follow its [Prepare chart-backed operations](https://github.com/bartlapp/bartl-restic/blob/main/README.md#prepare-chart-backed-operations) procedure in the matching version-bound README. This refreshes the declaration at `RESTIC_CONNECTIONS` without reinstalling Restic. Return to this unchanged consumer shell only after preparation succeeds:
+
+```bash
 BACKUP_REPOSITORY=$(yq -er '.backup.providers[strenv(RESTIC_INSTANCE)].repositories[strenv(REPOSITORY_NAME)].repository' "$RESTIC_CONNECTIONS")
 export BACKUP_REPOSITORY
 yq -i '.services[strenv(INSTANCE)].backup.endpoint = strenv(RESTIC_INSTANCE) |
@@ -338,15 +380,9 @@ FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECT
 FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-BACKUP_SECRETS=$(yq -er '.credentials.bindings[strenv(INSTANCE)] |
-  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' "$CONNECTIONS")
-while IFS= read -r BACKUP_SECRET; do
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BACKUP_SECRET" \
-    --from-file="$INSTALL_DIR/repository/"
-done <<< "$BACKUP_SECRETS"
 ```
 
-Preserve keys and transport passwords. Refresh derived bindings after provider choices change; declarations neither create a repository nor prove protection. Continue with [native identity and configuration](#prepare-native-identity-and-configuration); backup-only composition does not require Keycloak administration.
+Preserve keys and transport passwords. Refresh derived bindings after provider choices change; declarations neither create a repository nor prove protection. Follow [Supply repository credentials](#supply-repository-credentials) to deliver the scoped files and create the runtime Secrets, then continue with [native identity and configuration](#prepare-native-identity-and-configuration). Backup-only composition does not require Keycloak administration.
 
 ## Prepare native identity and configuration
 
@@ -382,10 +418,10 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BOOTSTRAP_SEC
 
 Leave this unset for ordinary production trust. For a private CA or an explicitly isolated staging-ACME test, supply a PEM bundle containing the intended public roots and additional CA certificates. This is outbound Forgejo client trust, not an ingress certificate, an OIDC identity or a backup member. Retain the supplied bundle and selection independently under `protected/client-ca/`; replacement and reinstall recreate the same configuration Secret from those files. Do not put staging roots into normal production inputs.
 
-Select the supplied bundle once:
+Select the supplied bundle once, before [Render configuration](#render-configuration) creates the configuration Secret:
 
 ```bash
-export CLIENT_CA_BUNDLE=/absolute/path/to/supplied/ca-bundle.pem
+export CLIENT_CA_BUNDLE="${CLIENT_CA_BUNDLE:-/absolute/path/to/supplied/ca-bundle.pem}"
 mkdir -p "$INSTALL_DIR/protected/client-ca"
 cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
 printf '%s' /configuration/ca-bundle.pem > "$INSTALL_DIR/protected/client-ca/SSL_CERT_FILE"
@@ -1207,6 +1243,22 @@ Verify real HTTPS/SSH and LFS at the newly advertised endpoint and approved OIDC
 
 Starting condition: retained context loaded and authorized removal. Close and drain external HTTP and SSH. If final writes must be preserved, complete [atomic final capture and stop](#capture-final-writes-before-source-stop) first; an already-prepared stopped source uses the same request without starting. If publication is pending/failed, retry retained capture while keeping controller, CR, original claims and native version; failed publication postpones planned uninstall, not ordinary stop. Do not change these inputs to escape pending work. Removal needs no chart preparation.
 
+**Permanent retirement only:** capture the installed placement's cleanup inputs before deleting its application, even when no local `forgejo-connections.yaml` exists. Extract only the independently selected SSH hostname from the native configuration Secret without printing the protected app.ini. Do not render shared settings that may already describe a replacement. For retained-state reinstall, skip this capture and permanent certificate/DNS cleanup; retain names, certificate and Secret.
+
+```bash
+REMOVAL_APPLICATION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json)
+FORGEJO_HOST=$(printf '%s' "$REMOVAL_APPLICATION" | jq -er '.spec.ingress.host | strings | select(length > 0)')
+TLS_SECRET=$(printf '%s' "$REMOVAL_APPLICATION" | jq -er '.spec.ingress.tlsSecret | strings | select(length > 0)')
+REMOVAL_CONFIGURATION=$(printf '%s' "$REMOVAL_APPLICATION" | jq -er '.spec.configurationSecret | strings | select(length > 0)')
+SSH_HOST=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get secret "$REMOVAL_CONFIGURATION" -o json |
+  jq -er '.data["app.ini"] | @base64d | capture("(?m)^SSH_DOMAIN[ \\t]*=[ \\t]*(?<host>[^\\r\\n]+)").host | select(length > 0)')
+export TLS_HOST="$FORGEJO_HOST"
+export DNS_HOST="$FORGEJO_HOST"
+export KUBE_CONTEXT NS TLS_SECRET
+```
+
+Keep these inputs through finalization and cleanup. For an already absent/unavailable source, use independently retained verified HTTP/SSH/TLS bindings and inspect exact provider assignments through Base's cleanup owners instead. Stop if identity or ownership is uncertain; do not restart the source, guess from current DNS or reconstruct bindings from replacement settings. Unavailable source access does not authorize the live uninstall below.
+
 Persist stop, wait for the current generation and inspect drainage:
 
 ```bash
@@ -1228,6 +1280,10 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc,secrets,ingress,service
 ```
 
 Never uninstall first, bypass finalizers or issue a Helm upgrade between CR deletion and uninstall. Claims, supplied Secrets and shared CRD remain. Namespace/PVC destruction requires separate data-disposition authorization; infrastructure and owned DNS cleanup remain separate.
+
+For permanent retirement, use the installed-placement inputs captured before uninstall above, or independently retained verified bindings for an already absent source. Missing inputs block namespace/cluster disposal. Skip this cleanup for retained-state reinstall.
+
+Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then follow [Remove unused service DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `DNS_HOST`; if `SSH_HOST` is distinct, repeat it with `export DNS_HOST="$SSH_HOST"`. Select each retired DNS type/value from the inspected authorized provider assignment, not a replacement's current address. Retain certificates and names used by a replacement or retained-state reinstall; remove only inspected exclusively owned DNS values and verify provider plus authoritative/public absence.
 
 ### Reinstall retained state
 

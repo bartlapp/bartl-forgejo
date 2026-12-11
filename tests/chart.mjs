@@ -137,7 +137,7 @@ check('external and composed backups preserve operation bindings with shared app
 check('README credential recipes select unique Secret names without null', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const expressions = [...readme.matchAll(/BACKUP_SECRETS=\$\(yq -er '([^']+)' "\$CONNECTIONS"\)/g)].map(match => match[1]);
-  assert.equal(expressions.length, 3, 'installation, composition and recovery recipes must be checked');
+  assert.equal(expressions.length, 2, 'shared installation/composition and recovery recipes must be checked');
   for (const [overrides, expected] of [
     [{}, ['forgejo-backup']],
     [{readerSecret: 'recovery-access', writerSecret: 'capture-access'}, ['recovery-access', 'capture-access']],
@@ -153,6 +153,83 @@ check('README credential recipes select unique Secret names without null', () =>
       assert.deepEqual(selected.stdout.trim().split('\n'), expected);
     }
   }
+});
+check('documented provider paths derive ordinary and replacement placements', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const directory = mkdtempSync(join(tmpdir(), 'forgejo-provider-inputs-'));
+  try {
+    for (const [prefix, provider, file] of [['KC', 'keycloak', 'connections.yaml'], ['RESTIC', 'restic', 'restic-connections.yaml']]) {
+      const block = readme.match(new RegExp('```bash\\n(export ' + prefix + '_DEPLOYMENT=[^\\n]+\\n[\\s\\S]*?)\\n```'))?.[1];
+      assert(block, `missing ${provider} selection`);
+      const afterSelection = readme.slice(readme.indexOf(block) + block.length);
+      const refreshAnchor = prefix === 'KC' ? '#prepare-the-recorded-chart-for-helm-operations' : '#prepare-chart-backed-operations';
+      const refresh = afterSelection.indexOf(refreshAnchor);
+      const firstRead = afterSelection.indexOf(`"$${prefix}_CONNECTIONS"`);
+      assert(refresh >= 0 && refresh < firstRead, 'prepare the chosen provider before consuming its disposable declaration');
+      assert(afterSelection.slice(0, firstRead).includes('Return to this unchanged consumer shell only after preparation succeeds'));
+      const pathInput = block.match(new RegExp('[\\s\\S]*?\\n' + prefix + '_CONNECTIONS=[^\\n]+'))?.[0];
+      assert(pathInput, 'declaration paths must follow the retained placement');
+      const script = pathInput + `\nprintf '%s' "$${prefix}_CONNECTIONS"`;
+      for (const [placement, instance] of [[provider, provider], [provider, 'retained-provider'], ['selected-west', 'retained-provider']]) {
+        const values = join(directory, 'installation.yaml');
+        writeFileSync(values, JSON.stringify({deployments: {[placement]: {instance, cluster: 'selected-cluster'}}}));
+        const result = spawnSync('bash', ['-euc', script], {
+          encoding: 'utf8', env: {...process.env, WORK_DIR: directory, VALUES: values, [`${prefix}_DEPLOYMENT`]: placement},
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, join(directory, 'clusters/selected-cluster/applications', instance,
+          ...(instance === placement ? [] : ['deployments', placement]), file));
+      }
+    }
+  } finally { rmSync(directory, {recursive: true, force: true}); }
+});
+check('permanent cleanup captures native HTTP SSH and TLS bindings before deletion', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const capture = readme.match(/```bash\n(REMOVAL_APPLICATION=[\s\S]*?)\n```/)?.[1];
+  const uninstall = readme.match(/```bash\n(kubectl[^\n]+ delete forgejoapplication\/forgejo[\s\S]*?)\n```/)?.[1];
+  assert(capture && uninstall);
+  assert(readme.indexOf(capture) < readme.indexOf(uninstall));
+  assert.match(readme, /For retained-state reinstall, skip this capture/);
+  const directory = mkdtempSync(join(tmpdir(), 'forgejo-cleanup-inputs-'));
+  try {
+    const values = join(directory, 'installation.yaml');
+    writeFileSync(values, JSON.stringify({services: {forgejo: {hostname: 'replacement.example', ssh: {hostname: 'replacement-ssh.example'}, ingress: {tlsSecret: 'replacement-tls'}}}}));
+    for (const scenario of ['installed', 'distinct-ssh', 'missing-host', 'missing-tls', 'missing-ssh', 'unavailable']) {
+      const native = {spec: {ingress: {host: 'retired.example', tlsSecret: 'retired-tls'}, configurationSecret: 'installed-configuration'}};
+      if (scenario === 'missing-host') delete native.spec.ingress.host;
+      if (scenario === 'missing-tls') delete native.spec.ingress.tlsSecret;
+      const ssh = scenario === 'distinct-ssh' ? 'retired-ssh.example' : 'retired.example';
+      const ini = `[server]\n${scenario === 'missing-ssh' ? '' : `SSH_DOMAIN = ${ssh}\n`}[security]\nINTERNAL_TOKEN = must-not-print\n`;
+      const secret = {data: {'app.ini': Buffer.from(ini).toString('base64')}};
+      const result = spawnSync('bash', ['-euc', `
+kubectl() {
+  case " $* " in
+    *" get forgejoapplication/forgejo -o json "*)
+      [ "$SCENARIO" != unavailable ] || return 42
+      printf '%s' "$NATIVE";;
+    *" get secret installed-configuration -o json "*) printf '%s' "$NATIVE_SECRET";;
+    *" delete "*) printf 'DESTRUCTIVE\\n' >&2;;
+  esac
+}
+helm() { printf 'DESTRUCTIVE\\n' >&2; }
+${capture}
+printf 'CAPTURE:%s|%s|%s|%s\\n' "$DNS_HOST" "$TLS_HOST" "$TLS_SECRET" "$SSH_HOST"
+${uninstall}
+`], {encoding: 'utf8', env: {...process.env, KUBE_CONTEXT: 'retired-context', NS: 'retired-namespace',
+        RELEASE: 'forgejo', INSTANCE: 'forgejo', INSTALL_DIR: directory, VALUES: values,
+        NATIVE: JSON.stringify(native), NATIVE_SECRET: JSON.stringify(secret), SCENARIO: scenario,
+        DNS_HOST: 'replacement.example', SSH_HOST: 'replacement-ssh.example', TLS_SECRET: 'replacement-tls'}});
+      assert.doesNotMatch(result.stdout + result.stderr, /must-not-print/);
+      if (['installed', 'distinct-ssh'].includes(scenario)) {
+        assert.equal(result.status, 0, result.stderr);
+        assert(result.stdout.includes(`CAPTURE:retired.example|retired.example|retired-tls|${ssh}`));
+        assert.match(result.stderr, /DESTRUCTIVE/);
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.doesNotMatch(result.stderr, /DESTRUCTIVE/);
+      }
+    }
+  } finally { rmSync(directory, {recursive: true, force: true}); }
 });
 check('replacement imports flat and legacy append-only credential files, not directories', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
