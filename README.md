@@ -57,6 +57,8 @@ export PACKAGE=forgejo
 yq -e '.packages[strenv(PACKAGE)] == null or
   (.packages[strenv(PACKAGE)].version == strenv(PACKAGE_VERSION) and
    .packages[strenv(PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-forgejo")' "$VALUES" >/dev/null
+yq -e '.deployments[strenv(DEPLOYMENT)] == null' "$VALUES" >/dev/null
+yq -e '.services[strenv(INSTANCE)] == null' "$VALUES" >/dev/null
 yq -i '.deployments[strenv(DEPLOYMENT)] = {
   "instance": strenv(INSTANCE), "cluster": strenv(CLUSTER_ID),
   "namespace": strenv(NS), "release": strenv(RELEASE), "package": strenv(PACKAGE)
