@@ -33,6 +33,23 @@ const configuration = v => documents(render(v, {mode: 'configuration', release: 
 function rejects(v, options) { assert.notEqual(render(v, options).status, 0, 'invalid interface rendered successfully'); }
 let checks = 0;
 function check(name, fn) { fn(); checks++; console.log('PASS ' + name); }
+check('new-service entry preserves the supplied installation and selected cluster', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const entry = readme.match(/```bash\n([\s\S]*?)\n```/)?.[1];
+  assert(entry, 'exercise the first-install shell entry');
+  const directory = mkdtempSync(join(tmpdir(), 'forgejo-selected-cluster-'));
+  try {
+    const work = join(directory, 'chosen installation');
+    const cluster = join(work, 'clusters', 'supplied-west');
+    mkdirSync(cluster, {recursive: true});
+    const values = join(work, 'installation.yaml');
+    const result = spawnSync('bash', ['-euc', `${entry}\nprintf '%s\\n' "$PWD" "$WORK_DIR" "$VALUES" "$CLUSTER_ID" "$KUBE_CONTEXT"`], {
+      encoding: 'utf8', env: {...process.env, WORK_DIR: work, VALUES: values, CLUSTER_ID: 'supplied-west', KUBE_CONTEXT: 'supplied-context'},
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split('\n'), [cluster, work, values, 'supplied-west', 'supplied-context']);
+  } finally { rmSync(directory, {recursive: true, force: true}); }
+});
 check('shared file selects only this independent release', () => {
   const v = base(); v.services.keycloak = {unrelated: ['ignored']}; v.infrastructure = {foreign: true};
   v.resolved = {oidc: {bindings: {other: 'ignored'}}};
@@ -166,7 +183,6 @@ check('documented provider paths derive ordinary and replacement placements', ()
       const refresh = afterSelection.indexOf(refreshAnchor);
       const firstRead = afterSelection.indexOf(`"$${prefix}_CONNECTIONS"`);
       assert(refresh >= 0 && refresh < firstRead, 'prepare the chosen provider before consuming its disposable declaration');
-      assert(afterSelection.slice(0, firstRead).includes('Return to this unchanged consumer shell only after preparation succeeds'));
       const pathInput = block.match(new RegExp('[\\s\\S]*?\\n' + prefix + '_CONNECTIONS=[^\\n]+'))?.[0];
       assert(pathInput, 'declaration paths must follow the retained placement');
       const script = pathInput + `\nprintf '%s' "$${prefix}_CONNECTIONS"`;
@@ -189,7 +205,6 @@ check('permanent cleanup captures native HTTP SSH and TLS bindings before deleti
   const uninstall = readme.match(/```bash\n(kubectl[^\n]+ delete forgejoapplication\/forgejo[\s\S]*?)\n```/)?.[1];
   assert(capture && uninstall);
   assert(readme.indexOf(capture) < readme.indexOf(uninstall));
-  assert.match(readme, /For retained-state reinstall, skip this capture/);
   const directory = mkdtempSync(join(tmpdir(), 'forgejo-cleanup-inputs-'));
   try {
     const values = join(directory, 'installation.yaml');
@@ -231,24 +246,24 @@ ${uninstall}
     }
   } finally { rmSync(directory, {recursive: true, force: true}); }
 });
-check('replacement imports flat and legacy append-only credential files, not directories', () => {
+check('replacement preserves scoped repository credential bytes and refuses missing inputs', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const script = readme.match(/REPOSITORY_INPUTS="\$SOURCE_DIR\/repository"[\s\S]*?(?=\n```)/)?.[0];
-  assert(script, 'exercise the documented retained-input conversion');
-  for (const layout of ['flat', 'legacy', 'missing']) {
+  assert(script, 'exercise the documented retained-input copy');
+  for (const layout of ['flat', 'with-ca', 'missing']) {
     const root = mkdtempSync(join(tmpdir(), 'forgejo-handoff-'));
     try {
       const source = join(root, 'source'), target = join(root, 'target');
-      const input = join(source, 'repository', ...(layout === 'legacy' ? ['writer'] : []));
+      const input = join(source, 'repository');
       mkdirSync(input, {recursive: true}); mkdirSync(target);
-      const files = {password: 'independent-key', username: layout === 'legacy' ? 'writer' : 'forgejo', restPassword: 'transport-password'};
+      const files = {password: 'independent-key', username: layout === 'with-ca' ? 'supplied-scope' : 'forgejo', restPassword: 'transport-password'};
       for (const [name, value] of Object.entries(files)) if (layout !== 'missing' || name !== 'username') writeFileSync(join(input, name), value);
-      if (layout === 'legacy') writeFileSync(join(input, 'ca.crt'), 'retained-ca');
+      if (layout === 'with-ca') writeFileSync(join(input, 'ca.crt'), 'retained-ca');
       const r = spawnSync('bash', ['-ec', script], {encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target}});
       if (layout === 'missing') { assert.notEqual(r.status, 0); continue; }
       assert.equal(r.status, 0, r.stderr);
       for (const [name, value] of Object.entries(files)) assert.equal(readFileSync(join(target, 'repository', name), 'utf8'), value);
-      if (layout === 'legacy') assert.equal(readFileSync(join(target, 'repository', 'ca.crt'), 'utf8'), 'retained-ca');
+      if (layout === 'with-ca') assert.equal(readFileSync(join(target, 'repository', 'ca.crt'), 'utf8'), 'retained-ca');
     } finally { rmSync(root, {recursive: true, force: true}); }
   }
 });

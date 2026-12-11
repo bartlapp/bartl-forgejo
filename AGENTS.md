@@ -14,15 +14,15 @@ The 0.1.0 record below has no corresponding published GitHub release record. Pre
 
 Release 0.1.0 was qualified on Hetzner/K3s 1.36.5, Helm 4.3.1, Restic 0.2.1 and Keycloak 0.5.1. It exercised initialization with/without backup, restart without backup access, independent-state reconstruction, native 16.0.7-to-17.0.1 replacement, HTTP/SSH Git, LFS, issues/PRs, attachments/packages, permissions, SSH identity and real-browser Keycloak login. Failure cases covered malformed lookup, corrupt recovery, interrupted preparation, stop precedence, publication retry and downgrade refusal without changing retained inputs.
 
-| Historical artifact | Immutable identity |
-| --- | --- |
-| Combined image | `ghcr.io/bartlapp/bartl-forgejo-controller@sha256:e6b4eae6d8b832d0465fdfd12efae57f0cce1bb7de61d6b26b6d4ff67db7f929` |
-| 0.1.0 chart manifest | `c9d6e7189d29b7b2923a61c5036e38197005912fdd68c6acec6a78654e297f3c` |
-| 0.1.0 chart archive | `9cea9c65c1bcd111ea86181103cba22b6e86f36f1b9f0e8778ca3449c256f067` |
-| Image source tree | `5093bae8bf1aa30e24f4d9187284aeb2121e3eaf` |
-| Image source archive | `9dc5553a50b122055110ebb257def54a1d8cb165ee24ae7a62dd0abb1c83b2f1` |
-| Forgejo 16.0.7 binary | `ca8ecb37da9210d5730c878308bf31e25b6b526a7294b263d07f6c8718af07b7` |
-| Forgejo 17.0.1 binary | `51a8cdf4a1252e79f4b3855d7a7891af6c6635105420768c460e2f0690385d6f` |
+| Historical artifact   | Immutable identity                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Combined image        | `ghcr.io/bartlapp/bartl-forgejo-controller@sha256:e6b4eae6d8b832d0465fdfd12efae57f0cce1bb7de61d6b26b6d4ff67db7f929` |
+| 0.1.0 chart manifest  | `c9d6e7189d29b7b2923a61c5036e38197005912fdd68c6acec6a78654e297f3c`                                                  |
+| 0.1.0 chart archive   | `9cea9c65c1bcd111ea86181103cba22b6e86f36f1b9f0e8778ca3449c256f067`                                                  |
+| Image source tree     | `5093bae8bf1aa30e24f4d9187284aeb2121e3eaf`                                                                          |
+| Image source archive  | `9dc5553a50b122055110ebb257def54a1d8cb165ee24ae7a62dd0abb1c83b2f1`                                                  |
+| Forgejo 16.0.7 binary | `ca8ecb37da9210d5730c878308bf31e25b6b526a7294b263d07f6c8718af07b7`                                                  |
+| Forgejo 17.0.1 binary | `51a8cdf4a1252e79f4b3855d7a7891af6c6635105420768c460e2f0690385d6f`                                                  |
 
 The image source remains reachable at `refs/evidence/candidate-05-source`. `tests/package-proof.mjs` final removal continuation binds fourteen earlier passed cases to that same image/source. The image was not rebuilt; the chart was repackaged only for the consistent controller image name, then published-digest installation/readiness/restored content and anonymous chart/image acquisition were verified.
 
@@ -93,7 +93,7 @@ export BARTL_BACKUP_HOST=backup.lab.example.org
 export BARTL_BACKUP_TLS_DIR=/absolute/path/to/protected/backup-tls
 ```
 
-This deSEC fixture uses independently supplied certificate chains and keys, not Base's united-domains DNS-01 procedure. Before setup, retain files under an absolute protected directory with `blue/`, `green/` and `empty/` subdirectories, each containing `fullchain.pem` and `key.pem`. Blue and empty certificates must cover `BARTL_FORGEJO_HOST`; green must cover `BARTL_FORGEJO_TARGET_HOST`. Supply a complete `CLIENT_CA_BUNDLE` that trusts these certificates and the pinned fixture services. The independent certificate supplier owns issuance and renewal; do not create competing per-namespace issuers for the shared blue/empty hostname.
+This deSEC fixture uses independently supplied certificate chains and keys, not Base's [hosting.de DNS-01 procedure](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-dns-01-issuance). Before setup, retain files under an absolute protected directory with `blue/`, `green/` and `empty/` subdirectories, each containing `fullchain.pem` and `key.pem`. Blue and empty certificates must cover `BARTL_FORGEJO_HOST`; green must cover `BARTL_FORGEJO_TARGET_HOST`. Supply a complete `CLIENT_CA_BUNDLE` that trusts these certificates and the pinned fixture services. The independent certificate supplier owns issuance and renewal; do not create competing per-namespace issuers for the shared blue/empty hostname.
 
 In the workstation shell with target cluster access, the hostname inputs above and the same retained candidate archive, set `KUBE_CONTEXT` to the lab context and create the three declared Secrets from these files:
 

@@ -14,10 +14,10 @@ This procedure supports Linux amd64, Kubernetes 1.30+, one SQLite process and th
 
 Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
 
-Use direnv-hooked Bash and the prepared cluster directory. Equivalent external clusters use the shared [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#use-supplied-cluster-access) procedure, without Hetzner machine fields.
+Use direnv-hooked Bash with the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter its selected cluster directory; do not select another cluster for this service. Equivalent external clusters use [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#use-supplied-cluster-access), without Hetzner machine fields.
 
 ```bash
-cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1"
+cd "$WORK_DIR/clusters/$CLUSTER_ID"
 ```
 
 At the next prompt, resolve the latest stable chart once. Retain that resolved version for the deployment; resumption does not select latest again. Package and native Forgejo versions remain separate:
@@ -427,11 +427,9 @@ cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
 printf '%s' /configuration/ca-bundle.pem > "$INSTALL_DIR/protected/client-ca/SSL_CERT_FILE"
 ```
 
-The existing configuration Secret mounts these files read-only at `/configuration`. Its optional `SSL_CERT_FILE` key becomes the native process environment variable. The worker preserves it for Forgejo web, preparation and native authentication-source operations and rejects empty, unreadable or malformed supplied bundles before state mutation. An absent key retains the native default environment. Never bypass an untrusted issuer or a wrong TLS hostname.
+The optional `SSL_CERT_FILE` selects outbound Forgejo trust for web, preparation and authentication-source operations. Empty, unreadable or malformed supplied bundles are refused before state mutation. Without it, native default trust applies. Browser, workstation, Git and Restic trust remain separate; never bypass certificate or hostname verification.
 
-For [Forgejo 16.0.7](https://codeberg.org/forgejo/forgejo/src/tag/v16.0.7/services/auth/source/oauth2/providers_openid.go) and [17.0.1](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/providers_openid.go), OIDC uses Goth's `openidConnect.New`, not a Forgejo `ROOT_CA_CERTS` app.ini setting. Both pin [Goth 1.82.0](https://github.com/markbates/goth/blob/v1.82.0/providers/openidConnect/openidConnect.go), whose discovery, token and userinfo clients use Go TLS; on Linux, [Go's native root loader](https://github.com/golang/go/blob/go1.26.10/src/crypto/x509/root_unix.go) reads `SSL_CERT_FILE`. Certificate and hostname verification remain enabled. This does not configure browser, workstation, Git or Restic trust.
-
-After changing or removing the supplied trust, recreate the configuration Secret through the following recipe, then run `kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/forgejo` and `kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/forgejo --timeout=5m`. Do not mutate only a mounted file and assume the running Go process reloaded cached roots. Remove both retained client-CA files to return to default trust, not just the PEM file. Verify a fresh real-browser OIDC login through discovery, token exchange and userinfo; successful startup or auth-source registration alone is insufficient.
+After changing or removing the supplied trust, repeat [Render configuration](#render-configuration), then [Restart](#restart) a running application so its native clients reload trust. A stopped application uses the change on its next explicit start. Remove both retained client-CA files to return to default trust. Verify a fresh OIDC login through discovery, token exchange and userinfo; startup or auth-source registration alone is insufficient.
 
 ### Render configuration
 
@@ -462,8 +460,6 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET
 ```
 
 Rendering starts from the chart template, not an old app.ini. It supplies native paths, URLs/ports and disabled-effect settings. Optional `.configuration.<instance>.oidc.registration` is a JSON string containing `name`, `clientId` and `discoveryUrl`; it becomes `oidc.json`, alongside the raw supplied `oidc-client-secret`, in the existing configuration Secret. Without an OIDC selection neither file is included. Retain configuration/identity independently before installation. Backup captures native state, the owned OIDC source receipt and identity/version/integrity metadata; target configuration, TLS and repository credentials remain separate recovery inputs.
-
-Retain `protected/identity/` and `repository/` with the logical instance across replacements. Preserve supplied `protected/client-ca/` inputs initially; the target deployment's approved trust policy may differ without changing instance identity. Bootstrap credentials are for first initialization, not resetting restored users. Retain the OIDC client secret and provider binding independently; Keycloak administrator credentials are preparation-only. `protected/app.ini` is regenerated from retained configuration and identity. Externally supplied `tls/` files belong to the target deployment. Keep all plaintext inputs outside Git.
 
 ### Retain independently usable inputs
 
@@ -544,13 +540,11 @@ The bounded HTTPS check also waits for ingress to observe the prepared Secret. E
 
 When OIDC is selected, startup reads the configuration and inspects retained native auth state before opening web access. It creates an absent source through Forgejo's native procedure only when no previous owned source receipt exists. Without a receipt, an existing or restored source is reused only if it is active OAuth2 with provider `openidConnect` and exactly matches the selected source name, client ID, discovery URL, supplied secret and default scopes (`openid`, `profile`, `email`). A mismatch is refused. A matching source is not modified; the package retains its source-ID/configuration receipt. Capture and restore preserve that receipt, the native source, account links and policy fields; unchanged input does not update the source.
 
-A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving rather than adding another source or overwriting native decisions. Correct the retained inputs or resolve the conflict under native administration, render configuration again when inputs changed, then use an ordinary [Restart](#restart). Failed native registration is retried on normal startup after correction; do not delete lifecycle markers. Forgejo 17.0.1's [native OAuth commands](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/cmd/admin_auth_oauth.go) use [source persistence](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/models/auth/source.go) that attempts row deletion after registration failure and rollback after update failure. Those cleanup attempts can themselves fail: the worker verifies resulting state before permitting subsequent actions. Uncertain native mutation remains unavailable until its state is established.
+A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving. Correct the retained inputs or resolve the conflict through native administration, [render configuration](#render-configuration) when inputs changed, then [Restart](#restart). Do not clear lifecycle markers; uncertain native mutation remains unavailable until its state is established.
 
-Keep tested local-administrator access for provider outages. [Forgejo 17.0.1's provider initialization](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/services/auth/source/oauth2/init.go) logs returned provider-registration errors without failing startup. When discovery returns a connection, TLS or HTTP error, local login and Git can reach readiness while OIDC is unavailable. A stalled discovery request can instead block native startup: [Goth's default-client fallback](https://github.com/markbates/goth/blob/v1.82.0/provider.go) has no overall request timeout, so this profile does not promise bounded restart availability during arbitrary identity-provider/network hangs.
+Keep tested local-administrator access for provider outages. A returned discovery connection, TLS or HTTP error can leave local login and Git ready while OIDC is unavailable. A stalled discovery request can block native startup, so restart availability is not bounded during arbitrary identity-provider/network hangs.
 
-After provider recovery, retry fresh login: [the native sign-in handler](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/routers/web/auth/oauth.go) reloads an unavailable provider and retries authorization; no package reconciliation or mandatory application restart is needed. New registration or secret update still needs its native command to succeed; an outage that prevents that operation leaves serving unavailable. The package does not administer or repair the live provider.
-
-After installation, restore or rotation, verify fresh browser authorization-code login, the expected account and permissions, reviewed MFA behavior, logout and another login. Automatic account linking is disabled; matching unverified email is not identity. Native registration initializes discovery, not a user's token exchange: an incorrect client secret can pass registration and Ready but fail login. Correct that supplied credential through the same secret-update path, never by recreating the source.
+After provider recovery, retry fresh login; no application restart is required. An outage preventing new source registration or secret update leaves serving unavailable until that native operation succeeds. An incorrect client secret can pass registration and Ready but fail login; correct it through [secret rotation](#rotate-the-oidc-client-secret), not source recreation. Automatic account linking is disabled; matching unverified email is not identity. Complete the fresh-login check below after installation, restore or rotation.
 
 ### Check useful browser login and private Git work
 
@@ -605,7 +599,7 @@ if [ "$RUNNING" = true ]; then
 fi
 ```
 
-At startup the package updates only the secret of the retained source, and only when its current managed configuration matches the last applied fingerprint. Before the native update it records the exact intended outcome. After an interrupted rotation, normal startup accepts only the unchanged prior configuration or that exact recorded outcome on the same source ID and binding, with the same intended secret; any other managed-field drift is a conflict, not permission to overwrite. Native policy fields and account links remain unchanged. An already-stopped instance applies the new input on its next explicit [Start](#start). Once running, complete the [fresh-login and account checks](#verify-package-owned-oidc-startup). If update fails, keep serving unavailable, correct provider/inputs and retry normal startup; never clear lifecycle markers or create a replacement source.
+Startup updates only the retained source's secret, preserving policy and account links. Managed-field drift is refused. After interrupted rotation, startup accepts only the unchanged prior configuration or the exact intended outcome on the same source ID and binding; other outcomes remain unavailable. A stopped instance uses the new input on its next explicit [Start](#start). Once running, complete the [fresh-login check](#check-useful-browser-login-and-private-git-work). If update fails, correct provider/inputs and retry normal startup without clearing markers or creating another source.
 
 ## Resume an existing deployment
 
@@ -656,12 +650,6 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
-Keep the recorded package and native-version selections unchanged when resuming an existing deployment or prepared recovery target. Resolve latest stable for a new target, never midway through an operation.
-
-Do not generate identity/bootstrap keys, recreate claims or manually register OIDC to resume. Normal startup verifies the retained source against the supplied configuration without rewriting unchanged native records.
-
-Continue with the selected operation.
-
 ## Capture and retry publication
 
 Load [retained context](#load-retained-context) only; no chart preparation is needed. Start from a deployment with backup configured. Complete pending publication with its original state/staging claims and native version before changing those inputs or uninstalling. A new capture may use running or already-prepared stopped state; it never initializes empty stopped state merely to make a backup. The controller owns drainage, stopped copy, permitted resumption and publication. For final writes before replacement or removal use [atomic capture-and-stop](#capture-final-writes-before-source-stop).
@@ -703,7 +691,7 @@ Monitor absent/stale/failed scheduled backups, staging capacity and required sec
 
 Starting condition: publication complete and no native work executing. Edit intended retained static configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Apply scheduling changes without altering native version, hostname or routing intent. Helm must preserve live runtime choice, including deliberate stop:
 
-Client-side updates patch changes and removals between release manifests; they do not repair unchanged out-of-band edits or provide concurrent-writer conflict protection. Supported direct edits require explicit restoration. A release previously managed through SSA first uses the shared [same-version transition procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#change-an-existing-ssa-release-to-client-side-updates) with `APPLICATION=forgejoapplication/forgejo`. Helm release membership metadata does not transfer Kubernetes field ownership.
+Client-side updates patch changes and removals between release manifests; they do not repair unchanged out-of-band edits or provide concurrent-writer conflict protection. Restore supported direct edits explicitly before applying conflicting configuration.
 
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
@@ -893,12 +881,6 @@ export TARGET_NAMESPACE=forgejo-green
 export SOURCE_DEPLOYMENT SOURCE_DIR SOURCE_HOST
 INSTANCE=$(yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
 export INSTANCE
-if yq -e '.services[strenv(INSTANCE)] | has("tls")' "$VALUES" >/dev/null &&
-   [ ! -e "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
-  (set -o noclobber
-    yq '.services[strenv(INSTANCE)].tls' "$VALUES" > "$SOURCE_DIR/tls-before-replacement.yaml")
-fi
-yq -i 'del(.services[strenv(INSTANCE)].tls)' "$VALUES"
 yq -e '.packages[strenv(TARGET_PACKAGE)] == null or
   (.packages[strenv(TARGET_PACKAGE)].version == strenv(TARGET_PACKAGE_VERSION) and
    .packages[strenv(TARGET_PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-forgejo")' "$VALUES" >/dev/null
@@ -928,7 +910,7 @@ cd "$TARGET_DIR"
 }
 ```
 
-Wait for the next prompt. Keep the source-input directory, saved backup schedule and any `tls-before-replacement.yaml` available until activation succeeds. The TLS-only save above happens after the final source chart operation; it preserves legacy issuance configuration for abandonment while removing only the obsolete field from the new target's inputs. The selected deployment supplies the target's native-version and hostname intent without reusing source settings:
+Wait for the next prompt. Keep the source-input directory and saved backup schedule available until activation succeeds. The selected deployment supplies the target's native-version and hostname intent:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -964,9 +946,6 @@ if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
   cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
 fi
 REPOSITORY_INPUTS="$SOURCE_DIR/repository"
-if [ ! -f "$REPOSITORY_INPUTS/password" ] && [ -d "$REPOSITORY_INPUTS/writer" ]; then
-  REPOSITORY_INPUTS="$REPOSITORY_INPUTS/writer"
-fi
 mkdir "$INSTALL_DIR/repository"
 for key in password username restPassword; do
   cp "$REPOSITORY_INPUTS/$key" "$INSTALL_DIR/repository/$key"
@@ -978,7 +957,7 @@ fi
 
 Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own append-only transport credential and encryption key under target `repository/`; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
 
-The copy accepts the current flat input directory and the older `repository/writer/` layout. It retains the selected endpoint's actual append-only username and encryption key; it does not rename a legacy endpoint account or pass administrative credentials. Missing required files stop preparation before creating an empty runtime Secret. When changing endpoints, replace these inputs with that endpoint's independently retained credential set before continuing.
+Missing required repository files stop preparation before creating an empty runtime Secret. When changing endpoints, supply that endpoint's independently retained append-only credential and encryption key before continuing.
 
 Refresh declarations and native configuration after the selected repository/endpoint choices:
 
@@ -1001,18 +980,7 @@ done <<< "$BACKUP_SECRETS"
 
 Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
 
-For a previously chart-issued certificate, read the selected ACME server directly from the saved source configuration:
-
-```bash
-if [ -f "$SOURCE_DIR/tls-before-replacement.yaml" ] &&
-   yq -e '.managed != false' "$SOURCE_DIR/tls-before-replacement.yaml" >/dev/null; then
-  ACME_SERVER=$(yq -r '.acmeServer // "https://acme-v02.api.letsencrypt.org/directory"' \
-    "$SOURCE_DIR/tls-before-replacement.yaml")
-  export ACME_SERVER
-fi
-```
-
-Prepare the target TLS Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. For previously chart-issued certificates, shared cluster-issuer preparation must use this retained `ACME_SERVER`, including staging; do not silently substitute production or rewrite an existing issuer with different choices. A saved `managed: false` means certificate provision remains external to the chart: retain that provider's preparation and renewal procedure, which may itself use cert-manager. Use the target declarations above, not a source Secret name or a one-off render with ingress enabled. Independently supplied certificate/key files use the native Secret-creation alternative without requiring an issuer.
+Prepare the target TLS Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. Retain the installation's certificate-provider and CA choices, including isolated staging trust where selected. Use the target declarations, not a copied source Secret.
 
 Source durable stop and target HTTP/SSH acceptance restrictions must now be enforced. For slots sharing a cluster/node, supply nonconflicting SSH LoadBalancer/NodePort assignments before installing; do not delete the retained source to free a port. Point authorized hostnames to target ingress/SSH and confirm authoritative/public answers before endpoint acceptance:
 
@@ -1047,25 +1015,11 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods -o json |
 
 Inspect native preparation logs, selected repository/snapshot and operation result. Require the authorized final point, intended native version and independent PVC UIDs/backing volumes. Native preparation restores the captured version, flushes native queue state and performs the supported forward migration. An empty initialization is not recovery of expected history; lookup/integrity failure does not permit it.
 
-Through restricted real HTTP/SSH, verify the selected point's expected repositories/content, grants, SSH host identity and the installation's agreed useful behavior. Check ordinary sources are denied. Verify fresh OIDC login if selected without rewriting restored auth sources. Push permitted test work, verify its contents and publish another usable recovery point:
-
-```bash
-REQUEST="manual-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 8)"
-kubectl --context "$KUBE_CONTEXT" -n "$NS" annotate forgejoapplication/forgejo \
-  "forgejo.bartl.sh/backup-request=$REQUEST" --overwrite
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo \
-  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=30m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo \
-  --for=jsonpath='{.status.backup.success}'=true --timeout=30m -o json > "$INSTALL_DIR/backup-result.json"
-jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .success == true and (.snapshot | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
-```
-
-Require this capture to include the new work. The maintainer's exhaustive synthetic feature fixtures are not required for each recovery; useful restored behavior, new work and a subsequent usable backup are.
+Through restricted real HTTP/SSH, verify the selected point's expected repositories/content, grants, SSH host identity and the installation's agreed useful behavior. Check ordinary sources are denied and verify fresh OIDC login if selected. Push permitted test work, verify its contents, then run [Capture and retry publication](#capture-and-retry-publication) in this target shell. Require the new point to include that work.
 
 The replacement is now accepted under restricted HTTP/SSH access with a successful subsequent backup. In a composed installation, pause here until cross-service acceptance is complete; keep target access restricted until the operator activates production under the service-authority boundary above.
 
-Inspect the configured native effects (mail, webhooks, Actions/runners, mirrors and scheduled repository work) and verify that no unapproved production effects can occur. This does not introduce a network-policy requirement. Keep the original reconstruction's `recovery-result.json`, `target-pvc.json` and native preparation receipt as temporary comparison inputs until these checks finish; `RECOVERY_APPLICATION`, `RECOVERY_PVCS` and `RECOVERY_RECEIPT` may name those originals. The preparation Pod need not still exist. Never manufacture a missing receipt from current status. Keep the successful subsequent `backup-result.json` from the current application.
+Verify that configured native effects cannot cause unapproved production work. Keep the original reconstruction's `recovery-result.json`, `target-pvc.json` and native preparation receipt until the comparisons below finish; `RECOVERY_APPLICATION`, `RECOVERY_PVCS` and `RECOVERY_RECEIPT` may name those originals. The preparation Pod need not still exist. Never manufacture a missing receipt from current status. Keep the successful subsequent `backup-result.json` from the current application.
 
 Inspect the current application and claims separately from the original reconstruction inputs, including after a supported retained-state reinstall:
 
@@ -1176,17 +1130,7 @@ Enter the retained source deployment directory (the original `SOURCE_DIR`) and w
 cd "$SOURCE_DIR"
 ```
 
-At the next prompt, restore saved legacy TLS configuration before any source chart-backed render or upgrade:
-
-```bash
-if [ -f "$INSTALL_DIR/tls-before-replacement.yaml" ]; then
-  SOURCE_TLS=$(cat "$INSTALL_DIR/tls-before-replacement.yaml")
-  export SOURCE_TLS
-  yq -i '.services[strenv(INSTANCE)].tls = (strenv(SOURCE_TLS) | from_yaml)' "$VALUES"
-fi
-```
-
-Then [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), and restore its schedule and ingress:
+At the next prompt, [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), then restore its schedule and ingress:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
@@ -1201,7 +1145,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
   jq -e '.spec.running == false'
 ```
 
-Explicitly [Start](#start) the source. Verify useful HTTP/SSH behavior before restoring production DNS/routes to the source and reopening access. Remove the saved schedule, ingress and `tls-before-replacement.yaml` files only after this succeeds.
+Explicitly [Start](#start) the source. Verify useful HTTP/SSH behavior before restoring production DNS/routes to the source and reopening access. Remove the saved schedule and ingress files only after this succeeds.
 
 After successful target activation and authorized retention/data disposition, select the stopped source context and follow [Remove the release](#remove-the-release). Confirm its HTTP route and SSH Service are gone. Retain claims and supplied Secrets until separately authorized disposition.
 
@@ -1290,14 +1234,6 @@ Follow Base's [application certificate removal](https://github.com/bartlapp/base
 For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and the selected OIDC client secret, then repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once), explicitly choosing `INITIAL_RUNNING=true` to serve retained state now or `false` to remain stopped; do not recreate storage or credentials. Then run [Install the release](#install-the-release), including its live-intent Ready/Stopped acceptance. If installed stopped, defer the checks below until an explicit [Start](#start) and the running TLS/HTTPS checks from Install the release, without reinstalling Helm.
 
 Verify retained native identity/content, agreed useful behavior and new work, then [capture that work](#capture-and-retry-publication) when backup is configured. Uninstall cannot repair a failed transition or preserve pending publication automatically.
-
-## Native startup coordination
-
-[`nativeCycle`, `prepare` and `serve`](cmd/worker/native.go) currently start an isolated native web process, observe readiness and stop it before the later serving process starts. The isolated cycle supplies a finite transition-completion boundary; bootstrap administrator creation and [package-owned OIDC registration](#verify-package-owned-oidc-startup) must finish before ordinary access.
-
-Keep the isolated cycle as the transition-completion boundary. The native `migrate` command completes database migration but not first-web filesystem initialization: native SSH-key generation can write the private key and then fail to write the public key. A later native start can reach readiness without completing that failed public-key write. Committing package preparation after `migrate` alone would therefore lose the current durable failed-transition refusal.
-
-A single web start with only a readiness gate also leaves an access gap. The application NetworkPolicy permits direct Pod-IP HTTP and SSH; removing an unready Pod from Service endpoints does not close those paths while bootstrap or OIDC work is incomplete. Preserving this boundary across container restarts would require additional access and process-lifetime coordination, not just removal of the isolated cycle. Retain the existing procedure rather than add that protocol. The native old-version queue flush, native authentication-source ownership and documented OIDC-outage behavior remain unchanged.
 
 ## Handover and reference
 
