@@ -157,6 +157,63 @@ Keep certificate issuance and renewal with the selected provider. Traefik adopts
 
 HTTP ingress does not expose SSH. The default forgejo-ssh Service is LoadBalancer port 2222; the environment must supply the load balancer and firewall reachability. K3s ServiceLB needs that node port free. Point the declared SSH hostname to that address. NodePort requires an explicit ssh.nodePort and firewall/DNS routing; ClusterIP requires a separately supplied TCP route. Native configuration advertises the selected external port. Verify actual SSH connectivity and retained host identity after installation, not only a Service object.
 
+## Retain application inputs
+
+With the installation's selected `pass` store, declare the complete input set before preparing credentials: `secret-key`, `internal-token`, `lfs-jwt-secret`, `bootstrap-password`, and `oidc-client-secret` only when OIDC is selected. For each key, set `INPUT_KEY` explicitly and run this selection block:
+
+```bash
+set +x
+set -euo pipefail
+case "$INPUT_KEY" in
+  secret-key) INPUT_PATH=identity/SECRET_KEY; SECRET_FORMAT=hex ;;
+  internal-token) INPUT_PATH=identity/INTERNAL_TOKEN; SECRET_FORMAT=hex ;;
+  lfs-jwt-secret) INPUT_PATH=identity/LFS_JWT_SECRET; SECRET_FORMAT=base64url ;;
+  bootstrap-password) INPUT_PATH=bootstrap/password; SECRET_FORMAT=hex ;;
+  oidc-client-secret) INPUT_PATH=oidc-client-secret; SECRET_FORMAT=hex ;;
+  *) exit 1 ;;
+esac
+export INPUT_OWNER_KIND=service INPUT_OWNER_ID="$INSTANCE"
+export INPUT_PURPOSE="Forgejo $INPUT_KEY"
+export INPUT_FILE="$INSTALL_DIR/protected/$INPUT_PATH"
+INPUT_ID=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+  jq -r --arg instance "$INSTANCE" --arg purpose "$INPUT_PURPOSE" '
+    [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+      .value.purpose == $purpose)] |
+    if length > 1 then error("Ambiguous input binding") else .[0].key // "" end') || exit 1
+if [ -z "$INPUT_ID" ]; then
+  read -r -p 'Protected-input ID (lowercase, at most 63 characters): ' INPUT_ID
+fi
+[[ "$INPUT_ID" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] && [ "${#INPUT_ID}" -le 63 ] || exit 1
+export INPUT_ID
+INPUT_ENTRY=$(INPUT="$INPUT_ID" yq -r '.protectedInputs[strenv(INPUT)].credential.passEntry // ""' "$VALUES")
+if [ -z "$INPUT_ENTRY" ]; then
+  read -r -p 'Pass entry (without .gpg): ' INPUT_ENTRY
+fi
+export INPUT_ENTRY SECRET_FORMAT
+```
+
+Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-protected-input), skipping its interactive selection block. Validate all bindings before use. For genuinely new application keys/passwords, follow [Generate a genuinely new secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#generate-a-genuinely-new-secret) with the selected format. Existing entries are retrieved, never regenerated; existing supplied files use [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#import-an-existing-protected-file). Provider-issued OIDC secrets use [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret), not generation.
+
+After encrypted readback succeeds, use [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs), preserving this required set and selecting each name as `INPUT` for its source/destination and retrieval blocks:
+
+```bash
+INPUT_KEYS=(secret-key internal-token lfs-jwt-secret bootstrap-password)
+if yq -e '.oidc.requests[strenv(INSTANCE)] != null' "$CONNECTIONS" >/dev/null; then
+  INPUT_KEYS+=(oidc-client-secret)
+fi
+REQUIRED_INPUTS=()
+for key in "${INPUT_KEYS[@]}"; do
+  INPUT=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+    jq -er --arg instance "$INSTANCE" --arg purpose "Forgejo $key" '
+      [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+        .value.purpose == $purpose)] |
+      if length == 1 then .[0].key else error("Missing or ambiguous required input") end') || exit 1
+  REQUIRED_INPUTS+=("$INPUT")
+done
+```
+
+Retrieval verifies matching existing working files and refuses mismatches. Bootstrap username/email are chosen nonsecret values, not generated credentials. Standalone operation without `pass` uses the same working files from independently decryptable custody; the native generation blocks below apply only to that path and genuinely new identities. Retain and verify custody before creating runtime Secrets.
+
 ## Optional external dependencies
 
 Choose at most one identity source and one backup source: the direct blocks below or their [composed provider branches](#optional-composition-with-keycloak-and-restic). Skip unselected dependencies; do not apply a direct issuer/repository and a composed binding together.
@@ -177,7 +234,7 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 yq '.oidc.requests[strenv(INSTANCE)]' "$CONNECTIONS"
 ```
 
-Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Retain the supplied secret without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. On empty native state, omitting OIDC keeps local-only access and adds no identity-provider dependency. Omitting it later does not delete or disable preserved native sources or account links. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
+Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) before importing the provider's actual secret; use the shared supplied-secret checkpoint for a native response or import an already supplied file. Retrieve the verified value without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. Standalone operators retain the same supplied bytes independently. On empty native state, omitting OIDC keeps local-only access and adds no identity-provider dependency. Omitting it later does not delete or disable preserved native sources or account links. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
 
 ### External backup
 
@@ -327,19 +384,45 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
     --header 'Content-Type: application/json' --data-binary "@$CLIENT_WORK/client.json"
 ```
 
-Retrieve its existing secret with GET, not rotating POST. The retained destination must be new; for an existing file, compare retrieved bytes and coordinate mismatches rather than overwrite:
+#### Retrieve the existing client secret
+
+Retrieve its existing secret with GET, not rotating POST. Before this block, store-backed operators select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) and complete shared binding validation, but not generation or retrieval. The native value goes directly to encrypted custody without a plaintext response file:
 
 ```bash
+set +x
+unset INPUT_VALUE
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
   curl --config - --fail-with-body --silent --show-error --get "$ADMIN_URL/clients" \
     --data-urlencode "clientId=$OIDC_CLIENT_ID" > "$CLIENT_WORK/clients.json"
 CLIENT_UUID=$(jq -er --arg id "$OIDC_CLIENT_ID" '[.[] | select(.clientId == $id)] |
   if length == 1 then .[0].id else error("Expected exactly one client") end' "$CLIENT_WORK/clients.json")
-printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-  curl --config - --fail-with-body --silent --show-error "$ADMIN_URL/clients/$CLIENT_UUID/client-secret" > "$CLIENT_WORK/secret.json"
-jq -erj '.value | select(length > 0)' "$CLIENT_WORK/secret.json" > "$CLIENT_WORK/secret"
-(set -o noclobber; cat "$CLIENT_WORK/secret" > "$INSTALL_DIR/protected/oidc-client-secret")
+INPUT_VALUE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+  curl --config - --fail-with-body --silent --show-error "$ADMIN_URL/clients/$CLIENT_UUID/client-secret" |
+  jq -erj '.value | select(type == "string" and length > 0)') || exit 1
 unset TOKEN
+```
+
+With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret) with this `INPUT_ID` and unexported `INPUT_VALUE`; it compares an existing entry and refuses mismatches without mutating the provider. Then retrieve `INPUT="$INPUT_ID"` through shared retrieval into the recorded working file. Without `pass`, compare or publish the supplied bytes directly:
+
+```bash
+(
+  set -euo pipefail
+  FILE="$INSTALL_DIR/protected/oidc-client-secret"
+  test ! -L "$FILE"
+  if [ -e "$FILE" ]; then
+    test -f "$FILE"
+    printf '%s' "$INPUT_VALUE" | cmp -s "$FILE" -
+  else
+    set -o noclobber
+    printf '%s' "$INPUT_VALUE" > "$FILE"
+  fi
+)
+unset INPUT_VALUE
+```
+
+Run only the applicable custody branch above. After successful retention/retrieval, remove the preparation-only response files:
+
+```bash
 rm -r "$CLIENT_WORK"
 ```
 
@@ -386,7 +469,7 @@ Preserve keys and transport passwords. Refresh derived bindings after provider c
 
 ## Prepare native identity and configuration
 
-For a fresh installation only, create identity keys once in the empty directory. `LFS_JWT_SECRET` requires 32 random bytes encoded as unpadded base64url; a hexadecimal value makes Forgejo generate a replacement key. For recovery, restore the retained identity instead:
+For a fresh installation with `pass`, complete [Retain application inputs](#retain-application-inputs) for the three identity keys and bootstrap password, then retrieve their verified bytes. `LFS_JWT_SECRET` requires 32 random bytes encoded as unpadded base64url; a hexadecimal value makes Forgejo generate a replacement key. For recovery, retrieve the retained identity instead. Only standalone operation without `pass` generates the new identity directly into empty working files:
 
 ```bash
 (
@@ -399,7 +482,7 @@ For a fresh installation only, create identity keys once in the empty directory.
 )
 ```
 
-For fresh bootstrap, choose the local recovery administrator and retain its password:
+For fresh bootstrap, choose the local recovery administrator. With `pass`, the password must already have been encrypted, verified and retrieved above; skip the standalone password-generation block:
 
 ```bash
 export ADMIN_USER=forgejo-admin
@@ -408,11 +491,73 @@ export ADMIN_EMAIL=admin@example.org
   set -o noclobber
   printf '%s' "$ADMIN_USER" > "$INSTALL_DIR/protected/bootstrap/username"
   printf '%s' "$ADMIN_EMAIL" > "$INSTALL_DIR/protected/bootstrap/email"
+)
+```
+
+Only for a genuinely new standalone password without `pass`:
+
+```bash
+(
+  set -o noclobber
   openssl rand -hex 32 | tr -d '\n' > "$INSTALL_DIR/protected/bootstrap/password"
 )
+```
+
+After custody verification, both paths create the same runtime binding:
+
+```bash
 BOOTSTRAP_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].bootstrap.secretName' "$CONNECTIONS")
 kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BOOTSTRAP_SECRET" --from-file="$INSTALL_DIR/protected/bootstrap/"
 ```
+
+### Recover working inputs on a replacement
+
+After selecting the replacement deployment, retarget this instance's retained application-input destinations before retrieval. This moves disposable working copies, not secret ownership: preserve encrypted entries and additional consumers. Do not retarget inputs still needed at an independently active destination. Standalone operators instead supply the same retained files under the target `protected/` directory.
+
+```bash
+(
+  set -euo pipefail
+  case "$INSTALL_DIR" in "$WORK_DIR"/*) ;; *) exit 1 ;; esac
+  for key in secret-key internal-token lfs-jwt-secret oidc-client-secret; do
+    case "$key" in
+      secret-key) path=identity/SECRET_KEY ;;
+      internal-token) path=identity/INTERNAL_TOKEN ;;
+      lfs-jwt-secret) path=identity/LFS_JWT_SECRET ;;
+      oidc-client-secret) path=oidc-client-secret ;;
+    esac
+    INPUT_ID=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+      jq -r --arg instance "$INSTANCE" --arg purpose "Forgejo $key" '
+        [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+          .value.purpose == $purpose)] |
+        if length > 1 then error("Ambiguous input binding") else .[0].key // "" end') || exit 1
+    if [ -n "$INPUT_ID" ]; then
+      export INPUT_ID INPUT_DESTINATION="${INSTALL_DIR#"$WORK_DIR"/}/protected/$path"
+      yq -e '.protectedInputs[strenv(INPUT_ID)].destination.file | type == "!!str"' "$VALUES" >/dev/null
+      yq -i '.protectedInputs[strenv(INPUT_ID)].destination.file = strenv(INPUT_DESTINATION)' "$VALUES"
+    fi
+  done
+)
+```
+
+Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
+
+```bash
+INPUT_KEYS=(secret-key internal-token lfs-jwt-secret)
+if yq -e '.oidc.requests[strenv(INSTANCE)] != null' "$CONNECTIONS" >/dev/null; then
+  INPUT_KEYS+=(oidc-client-secret)
+fi
+REQUIRED_INPUTS=()
+for key in "${INPUT_KEYS[@]}"; do
+  INPUT=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+    jq -er --arg instance "$INSTANCE" --arg purpose "Forgejo $key" '
+      [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+        .value.purpose == $purpose)] |
+      if length == 1 then .[0].key else error("Missing or ambiguous required input") end') || exit 1
+  REQUIRED_INPUTS+=("$INPUT")
+done
+```
+
+Missing required bindings block store-backed recovery. Matching target files are verified; mismatches stop recovery rather than being overwritten. Bootstrap credentials remain retained at their original binding, not delivered to restored state. Changing bootstrap files never changes an existing native administrator password; retain an authorized current credential after a native account-password change. Identity keys are preserved unchanged across supported recovery/replacement, not routinely rotated.
 
 ### Custom client CA trust
 
@@ -576,16 +721,60 @@ git -C "$GIT_WORK/readback" show origin/main:README.txt
 
 This is the small useful-service check, not a repeat of the release's full feature/failure matrix.
 
+### Authenticate for a Keycloak secret read
+
+Use this read-only handoff for a later secret rotation, not the realm/client creation blocks. In the retained consumer context, select the recorded Keycloak deployment. Supply the authorized current administrator files at `$INSTALL_DIR/protected/keycloak-admin/{username,password}` as in [Provision the native Keycloak client](#provision-the-native-keycloak-client), with the same validating curl trust. The retained provider declaration must be current; refresh a missing/outdated declaration through the provider's [recorded-chart preparation](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations), not provider reinstallation.
+
+```bash
+set +x
+set -euo pipefail
+read -r -p 'Recorded Keycloak deployment: ' KC_DEPLOYMENT
+export KC_DEPLOYMENT
+KC_INSTANCE=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].instance' "$VALUES")
+KC_CLUSTER=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].cluster' "$VALUES")
+KC_DIR="$WORK_DIR/clusters/$KC_CLUSTER/applications/$KC_INSTANCE"
+if [ "$KC_DEPLOYMENT" != "$KC_INSTANCE" ]; then
+  KC_DIR="$KC_DIR/deployments/$KC_DEPLOYMENT"
+fi
+export KC_INSTANCE
+yq -e '.services[strenv(INSTANCE)].identityProvider == strenv(KC_INSTANCE) and
+  .resolved.oidc.bindings[strenv(INSTANCE)].provider == strenv(KC_INSTANCE)' "$VALUES" >/dev/null
+KC_CONNECTIONS="$KC_DIR/connections.yaml"
+KC_URL=$(yq -er '.services[strenv(KC_INSTANCE)].endpoints.https.url' "$KC_CONNECTIONS")
+OIDC_ISSUER=$(yq -er '.resolved.oidc.bindings[strenv(INSTANCE)].issuer' "$VALUES")
+OIDC_CLIENT_ID=$(yq -er '.resolved.oidc.bindings[strenv(INSTANCE)].clientId' "$VALUES")
+ADMIN_DIR="$INSTALL_DIR/protected/keycloak-admin"
+CLIENT_WORK=$(mktemp -d "$INSTALL_DIR/protected/keycloak-client.XXXXXX")
+unset TOKEN
+TOKEN=$(curl --fail-with-body --silent --show-error "$KC_URL/realms/master/protocol/openid-connect/token" \
+  --data-urlencode client_id=admin-cli --data-urlencode grant_type=password \
+  --data-urlencode "username@$ADMIN_DIR/username" --data-urlencode "password@$ADMIN_DIR/password" |
+  jq -er '.access_token | select(type == "string" and length > 0)') || exit 1
+REALM=${OIDC_ISSUER##*/}
+REALM_PATH=$(jq -nr --arg realm "$REALM" '$realm | @uri')
+ADMIN_URL="$KC_URL/admin/realms/$REALM_PATH"
+```
+
+Run only the GET extraction block at [Retrieve the existing client secret](#retrieve-the-existing-client-secret). It returns the actual secret in unexported `INPUT_VALUE` and unsets `TOKEN`. Return to rotation for encrypted retention, replacement of the disposable working file and cleanup; do not run the realm/client creation blocks.
+
 ### Rotate the OIDC client secret
 
 Starting condition: the same source name, issuer and client ID remain selected, publication is complete and no capture/native work is executing. Coordinate rotation through the provider's native administration procedure and agree the login interruption if it cannot overlap secrets. Retain the new supplied raw secret without a newline; this operation changes neither the provider/client identity nor account linking. Changing source name, issuer or client ID is an identity migration, not a supported secret rotation.
 
-In the [retained deployment context](#load-retained-context), select the supplied new secret file once and retain it at the existing input path:
+In the [retained deployment context](#load-retained-context), store-backed operators select `INPUT_KEY=oidc-client-secret` with [Retain application inputs](#retain-application-inputs), stopping after the selection block. Select a new explicit encrypted entry; preserve the former entry for coordinated rollback:
 
 ```bash
-NEW_OIDC_CLIENT_SECRET=/absolute/path/to/supplied/new-client-secret
-cp "$NEW_OIDC_CLIENT_SECRET" "$INSTALL_DIR/protected/oidc-client-secret"
+PREVIOUS_ENTRY="$INPUT_ENTRY"
+read -r -p 'New OIDC secret pass entry (without .gpg): ' INPUT_ENTRY
+test -n "$INPUT_ENTRY" && test "$INPUT_ENTRY" != "$PREVIOUS_ENTRY" || exit 1
+case "$INPUT_ENTRY" in /*|*/|*.gpg|-*|~*) exit 1 ;; esac
+case "/$INPUT_ENTRY/" in */../*|*/./*|*//*) exit 1 ;; esac
+test ! -e "$PASSWORD_STORE_DIR/$INPUT_ENTRY.gpg" && test ! -L "$PASSWORD_STORE_DIR/$INPUT_ENTRY.gpg" || exit 1
+export INPUT_ENTRY
+yq -i '.protectedInputs[strenv(INPUT_ID)].credential.passEntry = strenv(INPUT_ENTRY)' "$VALUES"
 ```
+
+Run shared binding validation. Supply the actual new provider value in unexported `INPUT_VALUE`: for composed Keycloak follow [Authenticate for a Keycloak secret read](#authenticate-for-a-keycloak-secret-read) and its GET-only extraction handoff; for another provider, unset `INPUT_VALUE` before assigning its native secret-read result. Then run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret). Retain the old working file until encrypted readback succeeds. Then remove only that disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination; this also works after replacement because recovery retargeted the binding. Remove `CLIENT_WORK` after successful retrieval when the Keycloak handoff created it. Standalone operators supply and independently retain the actual new provider secret at the same working path.
 
 Preserve the new input in the installation's independently usable protected custody. [Prepare the chart-backed operation](#prepare-a-chart-backed-operation), then run [Render configuration](#render-configuration) in this same shell. Apply the secret to a running deployment without starting an intentionally stopped one:
 
@@ -649,6 +838,8 @@ FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$C
 SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
+
+When configuration work needs missing application working files, use the required-set and shared retrieval blocks under [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement), without retargeting the existing deployment. Read current encrypted entries from their retained bindings; do not generate identity, reset bootstrap credentials or fetch runtime Secrets.
 
 ## Capture and retry publication
 
@@ -938,11 +1129,14 @@ spec:
 EOF
 done
 mkdir -p "$INSTALL_DIR/protected"
-cp -R "$SOURCE_DIR/protected/identity" "$INSTALL_DIR/protected/identity"
+if ! yq -e '.credentials.passStore != null' "$VALUES" >/dev/null; then
+  cp -R "$SOURCE_DIR/protected/identity" "$INSTALL_DIR/protected/identity"
+fi
 if [ -d "$SOURCE_DIR/protected/client-ca" ]; then
   cp -R "$SOURCE_DIR/protected/client-ca" "$INSTALL_DIR/protected/client-ca"
 fi
-if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
+if ! yq -e '.credentials.passStore != null' "$VALUES" >/dev/null &&
+   [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
   cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
 fi
 REPOSITORY_INPUTS="$SOURCE_DIR/repository"
@@ -954,6 +1148,8 @@ if [ -f "$REPOSITORY_INPUTS/ca.crt" ]; then
   cp "$REPOSITORY_INPUTS/ca.crt" "$INSTALL_DIR/repository/ca.crt"
 fi
 ```
+
+With the selected `pass` store, now run [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) in this target shell before any runtime Secret creation. It retrieves the original encrypted values directly to the target, without requiring source plaintext. Later OIDC rotation reads this retargeted binding. Standalone operators verify independent custody of the copied originals.
 
 Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own append-only transport credential and encryption key under target `repository/`; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
 
@@ -1130,7 +1326,7 @@ Enter the retained source deployment directory (the original `SOURCE_DIR`) and w
 cd "$SOURCE_DIR"
 ```
 
-At the next prompt, [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), then restore its schedule and ingress:
+At the next prompt, with the store-backed installation, first run only the retargeting block at [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) now in the source context. It restores source destinations while preserving encrypted entries, owners and consumers. Then [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), run the recovery section's validator and required-set retrieval blocks, and require source working files to match retained custody before rotation or resumption. Do not generate or reset credentials. Standalone operators preserve the source's independently retained existing inputs. Then restore the source schedule and ingress:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
@@ -1228,6 +1424,8 @@ Never uninstall first, bypass finalizers or issue a Helm upgrade between CR dele
 For permanent retirement, use the installed-placement inputs captured before uninstall above, or independently retained verified bindings for an already absent source. Missing inputs block namespace/cluster disposal. Skip this cleanup for retained-state reinstall.
 
 Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then follow [Remove unused service DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `DNS_HOST`; if `SSH_HOST` is distinct, repeat it with `export DNS_HOST="$SSH_HOST"`. Select each retired DNS type/value from the inspected authorized provider assignment, not a replacement's current address. Retain certificates and names used by a replacement or retained-state reinstall; remove only inspected exclusively owned DNS values and verify provider plus authoritative/public absence.
+
+Keep the service's protected-input records and encrypted entries for retained history or a replacement. Before separately authorized deletion of a service/deployment record, inspect its protected-input owners and consumers: retain referenced owners or deliberately remove only obsolete inventory references as part of that retirement, preserving encrypted entries and references still needed elsewhere. Run the shared installation validator afterward; dangling owners/consumers block completion.
 
 ### Reinstall retained state
 
