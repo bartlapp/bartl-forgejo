@@ -86,7 +86,7 @@ cd "$DEPLOYMENT_DIR"
 }
 ```
 
-Wait for the next prompt: the selector loads the recorded deployment and chart path. After the creation block above has initialized the service entry, set optional hostname, claim, SSH/TLS and backup schedule/time-zone choices; do not precreate an entry before that block. Select identity and repository inputs at [Optional external dependencies](#optional-external-dependencies), after this initial rendering. Use the selected chart's native default and a hostname derived from `dns.root`; native-version overrides belong only to a deliberate supported transition:
+Wait for the next prompt: the direnv deployment context file (`.envrc`) loads the recorded deployment and chart path. After the creation block above has initialized the service entry, set optional hostname, claim, SSH/TLS and backup schedule/time-zone choices; do not precreate an entry before that block. Select identity and repository inputs at [Optional external dependencies](#optional-external-dependencies), after this initial rendering. Use the selected chart's native default and a hostname derived from `dns.root`; native-version overrides belong only to a deliberate supported transition:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -102,7 +102,7 @@ kubectl --context "$KUBE_CONTEXT" get nodes,storageclass
 kubectl --context "$KUBE_CONTEXT" create namespace "$NS"
 ```
 
-The chart applies only this deployment's static ingressEnabled, native version and hostname overrides. Runtime intent belongs solely to `ForgejoApplication.spec.running`; service values, top-level values and deployment overrides cannot set running or replicas. SQLite uses one process when running, with no independent replica control. Selecting another target never imports source runtime intent; standalone charts without a deployment selector still accept `--set-string instance="$INSTANCE"`.
+The chart applies only this deployment's static ingressEnabled, native version and hostname overrides. Runtime intent belongs solely to `ForgejoApplication.spec.running`; service values, top-level values and deployment overrides cannot set running or replicas. SQLite uses one process when running, with no independent replica control. Selecting another target never imports source runtime intent; standalone charts without a selected `deployment` value still accept `--set-string instance="$INSTANCE"`.
 
 Create two independent operator-owned claims, writable by UID/GID and fsGroup 1000, supporting SQLite locks, atomic rename and fsync. Adjust the example capacities once before creation:
 
@@ -800,7 +800,7 @@ In direnv-hooked Bash, enter the actual retained deployment directory; a replace
 cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1/applications/forgejo"
 ```
 
-At the next prompt, the selector has loaded this deployment's recorded cluster access, namespace, release and installation paths:
+At the next prompt, the deployment context file has loaded this deployment's recorded cluster access, namespace, release and installation paths:
 
 ```bash
 set -euo pipefail
