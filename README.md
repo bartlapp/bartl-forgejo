@@ -1196,7 +1196,7 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
-For hosting.de, set `DNS_HOST="$FORGEJO_HOST"` and `DNS_IPV4="$INGRESS_IPV4"`; supply `DNS_SOURCE_IPV4` from the independently retained source routing/infrastructure assignment, not a live DNS answer. Complete Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address), including publication/client-route verification. For a distinct `SSH_HOST`, repeat with that hostname and its actual source/target SSH addresses. Preserve record IDs/TTLs, then return here. Other selected providers retain their native interface with these ownership boundaries.
+For hosting.de, when an independently retained source assignment is already available, set `DNS_HOST="$FORGEJO_HOST"`, `DNS_IPV4="$INGRESS_IPV4"` and `DNS_SOURCE_IPV4` to that assignment, then follow Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address). For a distinct `SSH_HOST`, repeat when its retained source assignment is available, using that hostname and its actual source/target SSH addresses. Preserve record IDs/TTLs and complete publication/client-route verification before returning here.
 
 For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before useful-login acceptance. Certificate readiness does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
 
