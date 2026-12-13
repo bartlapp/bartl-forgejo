@@ -131,11 +131,15 @@ Inspect the selected ingress address and create/update only the authorized hostn
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
+INGRESS_IPV4=$(kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 printf 'HTTPS: %s; SSH: %s:%s\n' "$FORGEJO_HOST" "$SSH_HOST" "$SSH_PORT"
 dig "$FORGEJO_HOST" A +trace
 dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
+
+For hosting.de, set `DNS_HOST="$FORGEJO_HOST"` and `DNS_IPV4="$INGRESS_IPV4"` (or use the independently supplied ingress address). Complete Base's [initial service-DNS procedure](https://github.com/bartlapp/base-k3s/blob/main/README.md#prepare-service-dns), including publication verification, using the authorized zone and separate operator credential. Return here for TLS. Other selected providers retain their native interface and the same ownership boundaries.
 
 The chart consumes an existing namespace-local Kubernetes TLS Secret; it creates no Issuer or Certificate. Prepare it before installation, including when ingress is disabled for an independent target:
 
@@ -156,6 +160,8 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
 Keep certificate issuance and renewal with the selected provider. Traefik adopts updates to this Secret without a chart change.
 
 HTTP ingress does not expose SSH. The default forgejo-ssh Service is LoadBalancer port 2222; the environment must supply the load balancer and firewall reachability. K3s ServiceLB needs that node port free. Point the declared SSH hostname to that address. NodePort requires an explicit ssh.nodePort and firewall/DNS routing; ClusterIP requires a separately supplied TCP route. Native configuration advertises the selected external port. Verify actual SSH connectivity and retained host identity after installation, not only a Service object.
+
+If `SSH_HOST` differs from `FORGEJO_HOST`, repeat the same initial DNS procedure with `DNS_HOST="$SSH_HOST"` and `DNS_IPV4` set to the actual SSH route's IPv4; do not assume it equals the HTTP ingress. A shared hostname needs no second DNS record.
 
 ## Retain application inputs
 
@@ -1176,17 +1182,21 @@ done <<< "$BACKUP_SECRETS"
 
 Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
 
-Prepare the target TLS Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. Retain the installation's certificate-provider and CA choices, including isolated staging trust where selected. Use the target declarations, not a copied source Secret.
+Prepare the target TLS Secret through the certificate commands in [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. Skip its initial DNS creation for retained production hostnames; their address change follows below. Retain the installation's certificate-provider and CA choices, including isolated staging trust where selected. Use the target declarations, not a copied source Secret.
 
 Source durable stop and target HTTP/SSH acceptance restrictions must now be enforced. For slots sharing a cluster/node, supply nonconflicting SSH LoadBalancer/NodePort assignments before installing; do not delete the retained source to free a port. Point authorized hostnames to target ingress/SSH and confirm authoritative/public answers before endpoint acceptance:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
+INGRESS_IPV4=$(kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 printf 'HTTPS: %s; SSH: %s:%s\n' "$FORGEJO_HOST" "$SSH_HOST" "$SSH_PORT"
 dig "$FORGEJO_HOST" A +trace
 dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
+
+For hosting.de, set `DNS_HOST="$FORGEJO_HOST"` and `DNS_IPV4="$INGRESS_IPV4"`; supply `DNS_SOURCE_IPV4` from the independently retained source routing/infrastructure assignment, not a live DNS answer. Complete Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address), including publication/client-route verification. For a distinct `SSH_HOST`, repeat with that hostname and its actual source/target SSH addresses. Preserve record IDs/TTLs, then return here. Other selected providers retain their native interface with these ownership boundaries.
 
 For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before useful-login acceptance. Certificate readiness does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
 
