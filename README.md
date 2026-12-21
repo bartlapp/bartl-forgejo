@@ -1483,6 +1483,6 @@ The chart's [interface schema](chart/interface.schema.json) and [defaults](chart
 
 Connections expose HTTPS/SSH, OIDC/backup requests, credential bindings and claim names. Configuration supplies `app.ini` and optional `.configuration.<instance>.oidc.registration` (`name`, `clientId`, `discoveryUrl`); protected identity and the supplied client secret stay external. Refresh resolved bindings after provider changes.
 
-[Maintainer procedures](AGENTS.md#build-and-publication-identity) own build/publication and additional qualification instructions. [Release records](https://github.com/bartlapp/bartl-forgejo/releases) own exact artifact evidence and consequential qualification limits; composed-run evidence belongs to the [integration record](https://github.com/bartlapp/bartl-app/blob/main/records/reference-installation/README.md#qualification).
+[Maintainer procedures](AGENTS.md#build-and-publication-identity) own build/publication and additional qualification instructions. [Release records](https://github.com/bartlapp/bartl-forgejo/releases) identify exact artifacts, observed results and consequential limits. Use the [integration tests](https://github.com/bartlapp/bartl-app/blob/main/tests/integration/README.md) to check a particular combination of packages.
 
 Authored code is Apache-2.0. Forgejo is GPL-3.0-or-later; upstream notices/licenses and corresponding source are retained separately in the combined image. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
