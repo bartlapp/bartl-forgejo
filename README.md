@@ -573,7 +573,7 @@ In the selected target, retarget this instance's `pass` working copies before re
 )
 ```
 
-Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record). Resolve the required set below, then set `INPUT` to each resulting ID and run the [shared source/destination and retrieval blocks](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs):
+Run the shared [installation validator](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#check-changes-to-installationyaml). Resolve the required set below, then set `INPUT` to each resulting ID and run the [shared source/destination and retrieval blocks](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs):
 
 ```bash
 INPUT_KEYS=(secret-key internal-token lfs-jwt-secret)
@@ -1465,7 +1465,7 @@ For permanent retirement only, use the installed-placement inputs captured above
 
 Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then [remove unused DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `DNS_HOST`; for a distinct `SSH_HOST`, repeat with `export DNS_HOST="$SSH_HOST"`. Inspect the authorized assignment itself, not the replacement's address. Remove only exclusively owned unused DNS type/value pairs and verify provider and authoritative/public absence.
 
-Keep protected-input records and encrypted entries needed by retained history or a replacement. Before separately authorized deletion of a service or deployment record, check protected-input owners and consumers. Preserve referenced owners or remove only obsolete references. Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record); dangling references block completion.
+Keep protected-input records and encrypted entries needed by retained history or a replacement. Before separately authorized deletion of a service or deployment record, check protected-input owners and consumers. Preserve referenced owners or remove only obsolete references. Run the shared [installation validator](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#check-changes-to-installationyaml); dangling references block completion.
 
 ### Reinstall retained state
 
