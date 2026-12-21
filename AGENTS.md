@@ -38,7 +38,7 @@ BARTL_FORGEJO_LAB=hetzner OUT=/srv/retained/forgejo-candidate ./build.sh
 
 The build takes an immutable source snapshot through a temporary Git index without changing the user's index. It retains an OCI directory, digest-pinned chart, source archive/hash, source tree, base commit, image reference and checksums; a snapshot tree is not a verified source commit. Existing output directories are refused. For candidates selected for delivery, preserve artifacts and qualification independently before deleting the builder; abandoned candidates follow the operating guide's disposal boundary. Restic 0.19.1 Linux amd64 compressed binary SHA-256 is `f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c`.
 
-Before cluster qualification, follow the [candidate custody boundary](../bartl-app/docs/application-contract.md#package-delivery-and-qualification-method). With candidate uploads authorized and isolated registry credentials selected, upload the built image under an unused candidate tag in the existing image repository:
+Before cluster qualification, follow the [candidate custody boundary](../bartl-app/docs/how-to-bartlize.md#retain-the-candidate). With candidate uploads authorized and isolated registry credentials selected, upload the built image under an unused candidate tag in the existing image repository:
 
 ```bash
 OUT=/srv/retained/forgejo-candidate
