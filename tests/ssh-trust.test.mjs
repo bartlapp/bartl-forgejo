@@ -109,6 +109,6 @@ test('package trust guidance delegates to workstation policy without choosing a 
   assert.doesNotMatch(manual, /~\/\.ssh\/known_hosts|ordinary known_hosts|ordinary per-user known_hosts|global TOFU|installation-specific trust files/);
   assert.doesNotMatch(scripts.join('\n'), /UserKnownHostsFile|StrictHostKeyChecking=(?:ask|no)|BatchMode=no/);
   for (const passage of [manual.split('\n').find(line => line.startsWith('The registry supplies')), section, manual.split('## Handover and reference\n')[1]]) {
-    assert.match(passage, /operator-workstation\.md#native-installation-ssh/);
+    assert.match(passage, /operator-manual\.md#native-installation-ssh/);
   }
 });
