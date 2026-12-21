@@ -2,7 +2,7 @@
 
 Read this repository's [README](README.md) before changing configuration, lifecycle behavior, procedures or qualification.
 
-For coordinated local work, follow the sibling [bartl-app entry point](../bartl-app/AGENTS.md) and its local contract and operating guide. If that checkout is unavailable, use the public [application contract](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md) and [operating guide](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md). These documents own the requirements; this file does not restate them.
+For coordinated local work, follow the sibling [bartl-app entry point](../bartl-app/AGENTS.md) and its local contract. If that checkout is unavailable, use the public [application contract](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md). These documents own the requirements; this file does not restate them.
 
 Identify the governing revision and relevant local changes. Honor a requested exact revision, resolve conflicting versions before implementation, and do not switch branches automatically. Unpublished local guidance does not establish public package availability or qualification.
 
@@ -38,7 +38,7 @@ BARTL_FORGEJO_LAB=hetzner OUT=/srv/retained/forgejo-candidate ./build.sh
 
 The build takes an immutable source snapshot through a temporary Git index without changing the user's index. It retains an OCI directory, digest-pinned chart, source archive/hash, source tree, base commit, image reference and checksums; a snapshot tree is not a verified source commit. Existing output directories are refused. For candidates selected for delivery, preserve artifacts and qualification independently before deleting the builder; abandoned candidates follow the operating guide's disposal boundary. Restic 0.19.1 Linux amd64 compressed binary SHA-256 is `f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c`.
 
-Before cluster qualification, follow the [candidate custody boundary](../bartl-app/docs/how-to-bartlize.md#qualify-the-delivered-path). With candidate uploads authorized and isolated registry credentials selected, upload the built image under an unused candidate tag in the existing image repository:
+Before cluster qualification, follow the [candidate custody boundary](../bartl-app/docs/application-contract.md#package-delivery-and-qualification-method). With candidate uploads authorized and isolated registry credentials selected, upload the built image under an unused candidate tag in the existing image repository:
 
 ```bash
 OUT=/srv/retained/forgejo-candidate
