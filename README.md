@@ -1,26 +1,30 @@
 # Bartlized Forgejo
 
-Native Forgejo with SQLite/filesystem state, HTTPS/SSH access, stopped capture and Restic publication. One application controller coordinates native work; the administrator selects target, release and promotion.
+Run native Forgejo on Kubernetes with SQLite, HTTPS and Git over SSH. Backup is optional; when configured, Forgejo stops to capture consistent state and publishes it to Restic.
 
-New deployment: follow the recipe below. Existing deployment: [resume access](#resume-an-existing-deployment), then choose an operation. Use workstation Bash, keep tracing off and stop at a failed command. Creation is not a replay or repair program.
+| I want to…                                  | Start here                                                                                                                                                                                                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install a new instance                      | [Supported profile and release](#supported-profile-and-release). Choose [identity and backup](#optional-external-dependencies) before preparing native configuration.                                                               |
+| Work on an existing instance                | [Resume the deployment](#resume-an-existing-deployment), then [stop, start or restart](#stop-and-start), [capture or retry a backup](#capture-and-retry-publication), or [apply static configuration](#apply-static-configuration). |
+| Check login or Git access                   | [Check browser login and private Git work](#check-useful-browser-login-and-private-git-work). For a planned credential change, [rotate the OIDC client secret](#rotate-the-oidc-client-secret).                                     |
+| Restore or upgrade on an independent target | [Replacement upgrade and promotion](#replacement-upgrade-and-promotion). If the target is already recorded, [resume an interrupted recovery](#resume-an-interrupted-recovery).                                                      |
+| Change an endpoint or remove a release      | [Change the endpoint](#change-the-selected-endpoint) or [remove or reinstall](#removal-and-retained-state-reinstall).                                                                                                               |
 
-- [Install](#supported-profile-and-release) and [resume](#resume-an-existing-deployment)
-- [Capture](#capture-and-retry-publication) and [stop/start](#stop-and-start)
-- [Replace or upgrade](#replacement-upgrade-and-promotion), [change endpoints](#change-the-selected-endpoint) and [remove/reinstall](#removal-and-retained-state-reinstall)
+Use workstation Bash with command tracing off. Stop at a failed command and establish what happened before continuing. Do not replay creation as repair.
 
 ## Supported profile and release
 
-This procedure supports Linux amd64, Kubernetes 1.30+, one SQLite process and the selected package's native Forgejo default. Its release record owns artifact identities, qualification results, supported native data transitions and version-specific limits. The maintained package supports native 16.0.7-to-17.0.1 replacement; this is a supported data transition, not a requirement to install an older native release first. Existing and restored data enter the same native preparation and migration path; ordinary restart serves retained state without backup access. Failed/ambiguous mutation stays stopped; retry uses another independent empty target. An unconfirmed graceful service shutdown blocks capture, not the existing native restart of committed state. Actions, mail, mirrors, federation and external webhooks are disabled. This planned-interruption profile does not implement provider-loss fencing.
+This profile requires Linux amd64, Kubernetes 1.30+ and a single SQLite process. Use the selected chart's native Forgejo default. Native 16.0.7 to 17.0.1 is a supported replacement transition, not a required installation hop; check the selected [release record](https://github.com/bartlapp/bartl-forgejo/releases) for exact artifacts, qualified transitions and limits. Actions, mail, mirrors, federation and external webhooks are disabled. Plan for interruption; the package does not fence a lost provider.
 
-Supply the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#check-the-workstation), an existing version-1 installation record with complete cluster/resource references and retained access, enforced NetworkPolicy, Traefik and state/staging/reconstruction capacity. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies a single-node profile; an equivalent cluster suffices. Compatible external OIDC/Restic services work without another Bartl package or company tooling.
+Supply the [workstation tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#check-the-workstation), a version-1 installation record with the selected cluster and its retained access, enforcing NetworkPolicy, Traefik and capacity for state, staging and reconstruction. Use [Base's single-node profile](https://github.com/bartlapp/base-k3s/blob/main/README.md) or an equivalent cluster. For an external cluster, [use supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#use-supplied-cluster-access) without Hetzner machine fields. Compatible external OIDC and Restic services need no other Bartl package or company tooling.
 
-Use direnv-hooked Bash with the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter its selected cluster directory; do not select another cluster for this service. Equivalent external clusters use [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#use-supplied-cluster-access), without Hetzner machine fields.
+In direnv-hooked Bash, use the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter the selected cluster directory; do not select a different cluster for this service.
 
 ```bash
 cd "$WORK_DIR/clusters/$CLUSTER_ID"
 ```
 
-At the next prompt, resolve the latest stable chart once. Retain that resolved version for the deployment; resumption does not select latest again. Package and native Forgejo versions remain separate:
+At the next prompt, resolve the latest stable chart once. Retain the chart version for resumption; it is separate from the native Forgejo version:
 
 ```bash
 set -euo pipefail
@@ -39,13 +43,13 @@ jq -e '.definitions.service.properties |
   "$CHART_STAGE/bartl-forgejo/interface.schema.json" >/dev/null
 ```
 
-These procedures require `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only chart interface without `definitions.service.properties.tls`. If stable acquisition fails either interface check, stop before configuring a deployment and consult the resolved version's [release record](https://github.com/bartlapp/bartl-forgejo/releases). Older selected releases use their matching prior procedure. Continuing here requires a compatible stable artifact, not a prerelease substitution. There is no adoption of old application resources; use a separate target cluster if its shared CRD cannot safely coexist with the target API.
+If either check fails, stop before configuring the deployment. This procedure requires `forgejo.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only TLS interface. Consult the resolved [release record](https://github.com/bartlapp/bartl-forgejo/releases); use the matching prior procedure for an older selected release, not a prerelease as a substitute. Do not adopt older application resources. Use a separate cluster if the shared CRD cannot safely coexist with the target API.
 
-The registry supplies immutable charts and images; local caches are disposable. Retain configuration, native identity, repository history/keys and routing metadata independently of the covered failure domain. Client SSH trust follows the [prepared workstation SSH configuration and policy](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Agree interruption, final-write boundary, source retirement, protection/retention, monitoring and capacity before relying on the installation.
+The registry supplies immutable charts and images; local caches are disposable. Prepare [workstation SSH access and trust](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Before relying on the installation, agree interruption, the final-write boundary, source retirement, protection/retention, monitoring and capacity.
 
 ## Configure a new deployment
 
-Choose unused deployment and service keys and a fresh namespace. Reuse a package key only when its recorded chart and version match the acquired artifact; otherwise choose an unused package key. These assignments preserve unrelated installation entries. Use the replacement sequence for another deployment of the same logical instance.
+Choose unused deployment and service keys and a fresh namespace. Reuse a package key only if its recorded chart and version match. For another deployment of the same logical instance or to recover existing history, use [replacement](#replacement-upgrade-and-promotion) instead.
 
 ```bash
 {
@@ -86,7 +90,7 @@ cd "$DEPLOYMENT_DIR"
 }
 ```
 
-Wait for the next prompt: the direnv deployment context file (`.envrc`) loads the recorded deployment and chart path. After the creation block above has initialized the service entry, set optional hostname, claim, SSH/TLS and backup schedule/time-zone choices; do not precreate an entry before that block. Select identity and repository inputs at [Optional external dependencies](#optional-external-dependencies), after this initial rendering. Use the selected chart's native default and a hostname derived from `dns.root`; native-version overrides belong only to a deliberate supported transition:
+Wait for the next prompt so direnv loads the deployment and chart path. Set any static hostname, claim, SSH/TLS or backup schedule/time-zone choices now, after the block has created the service entry. Leave the hostname derived from `dns.root` unless you need an override; select a different native version only for a deliberate supported transition.
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -102,9 +106,9 @@ kubectl --context "$KUBE_CONTEXT" get nodes,storageclass
 kubectl --context "$KUBE_CONTEXT" create namespace "$NS"
 ```
 
-The chart applies only this deployment's static ingressEnabled, native version and hostname overrides. Runtime intent belongs solely to `ForgejoApplication.spec.running`; service values, top-level values and deployment overrides cannot set running or replicas. SQLite uses one process when running, with no independent replica control. Selecting another target never imports source runtime intent; standalone charts without a selected `deployment` value still accept `--set-string instance="$INSTANCE"`.
+The chart selects only this deployment's static `ingressEnabled`, version and hostname overrides. Only `ForgejoApplication.spec.running` controls whether the single SQLite process runs. See the [chart interface](#handover-and-reference) for direct instance selection.
 
-Create two independent operator-owned claims, writable by UID/GID and fsGroup 1000, supporting SQLite locks, atomic rename and fsync. Adjust the example capacities once before creation:
+Create separate operator-owned state and staging claims. Both must be writable by UID/GID and fsGroup 1000 and support SQLite locks, atomic rename and fsync. Adjust the example capacities before creation:
 
 ```bash
 for role in state staging; do
@@ -123,11 +127,13 @@ EOF
 done
 ```
 
-State contains SQLite, Git/LFS, attachments, packages, releases, queues, indexes and logs. Staging holds a complete independent capture and integrity metadata plus failed-publication headroom. WaitForFirstConsumer claims may remain Pending until scheduling. Never share a claim between active writers; the package does not delete claims or supplied Secrets.
+State holds SQLite, Git/LFS, attachments, packages, releases, queues, indexes and logs. Size staging for a complete independent capture, integrity metadata and failed-publication headroom. WaitForFirstConsumer claims can stay Pending until scheduling. Never share a claim between active writers; the package does not delete claims or supplied Secrets.
 
 ## DNS, TLS and SSH exposure
 
-Inspect the selected ingress address and create/update only the authorized hostname record. Correct conflicting AAAA records, then require authoritative/public answers before endpoint acceptance:
+### Publish HTTPS DNS
+
+Inspect the ingress address and current DNS. Publish only authorized records, correct conflicting AAAA records and require authoritative/public answers before accepting the endpoint:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
@@ -139,16 +145,18 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
-For hosting.de, set `DNS_HOST="$FORGEJO_HOST"` and `DNS_IPV4="$INGRESS_IPV4"` (or use the independently supplied ingress address). Complete Base's [initial service-DNS procedure](https://github.com/bartlapp/base-k3s/blob/main/README.md#prepare-service-dns), including publication verification, using the authorized zone and separate operator credential. Return here for TLS. Other selected providers retain their native interface and the same ownership boundaries.
+For hosting.de, set `DNS_HOST="$FORGEJO_HOST"` and `DNS_IPV4="$INGRESS_IPV4"` (or use the supplied ingress address). Complete Base's [initial service-DNS procedure](https://github.com/bartlapp/base-k3s/blob/main/README.md#prepare-service-dns) in the authorized zone with its separate operator credential. Return after verifying publication. For other providers, use their native interface under the same ownership boundary.
 
-The chart consumes an existing namespace-local Kubernetes TLS Secret; it creates no Issuer or Certificate. Prepare it before installation, including when ingress is disabled for an independent target:
+### Prepare the TLS Secret
+
+Prepare the declared namespace-local TLS Secret even if ingress is disabled for an independent target. The chart creates no Issuer or Certificate:
 
 ```bash
 TLS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
 TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$CONNECTIONS")
 ```
 
-For automated issuance, follow Base's [once-per-cluster DNS-01 preparation](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-dns-01-issuance), then [prepare an application certificate](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-an-application-certificate) in this workstation shell with `KUBE_CONTEXT`, `NS`, `TLS_HOST` and `TLS_SECRET` set above. Continue here after the Certificate is Ready and its Secret exists. Staging ACME needs explicitly isolated client trust.
+For automated issuance, complete Base's [once-per-cluster DNS-01 setup](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-dns-01-issuance), then [prepare an application certificate](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-an-application-certificate) in this shell with `KUBE_CONTEXT`, `NS`, `TLS_HOST` and `TLS_SECRET` set. Continue when the Certificate is Ready and its Secret exists. Staging ACME requires isolated client trust.
 
 Alternatively, create the same Secret from an independently supplied certificate/key; this path does not require cert-manager:
 
@@ -157,15 +165,19 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
   --cert="$INSTALL_DIR/tls/fullchain.pem" --key="$INSTALL_DIR/tls/key.pem"
 ```
 
-Keep certificate issuance and renewal with the selected provider. Traefik adopts updates to this Secret without a chart change.
+The selected provider owns renewal. Traefik picks up updates to the Secret without a chart change.
 
-HTTP ingress does not expose SSH. The default forgejo-ssh Service is LoadBalancer port 2222; the environment must supply the load balancer and firewall reachability. K3s ServiceLB needs that node port free. Point the declared SSH hostname to that address. NodePort requires an explicit ssh.nodePort and firewall/DNS routing; ClusterIP requires a separately supplied TCP route. Native configuration advertises the selected external port. Verify actual SSH connectivity and retained host identity after installation, not only a Service object.
+### Route Git SSH
 
-If `SSH_HOST` differs from `FORGEJO_HOST`, repeat the same initial DNS procedure with `DNS_HOST="$SSH_HOST"` and `DNS_IPV4` set to the actual SSH route's IPv4; do not assume it equals the HTTP ingress. A shared hostname needs no second DNS record.
+HTTP ingress does not carry SSH. Supply load balancer and firewall reachability for the default `forgejo-ssh` LoadBalancer Service on port 2222; K3s ServiceLB needs that port free on the node. NodePort requires an explicit `ssh.nodePort` plus firewall and DNS routing. ClusterIP requires a separate TCP route. Forgejo advertises the selected external port.
+
+If `SSH_HOST` differs from `FORGEJO_HOST`, repeat the DNS provider's initial assignment procedure (for hosting.de, [Prepare service DNS](https://github.com/bartlapp/base-k3s/blob/main/README.md#prepare-service-dns)) with `DNS_HOST="$SSH_HOST"` and `DNS_IPV4` set to the actual SSH route's IPv4, not necessarily the ingress address. A shared hostname needs no second record but must reach both services. After installation, check SSH reachability and [host identity](#check-useful-browser-login-and-private-git-work), not just the Service object.
+
+Continue with [identity and backup selection](#optional-external-dependencies).
 
 ## Retain application inputs
 
-With the installation's selected `pass` store, declare the complete input set before preparing credentials: `secret-key`, `internal-token`, `lfs-jwt-secret`, `bootstrap-password`, and `oidc-client-secret` only when OIDC is selected. For each key, set `INPUT_KEY` explicitly and run this selection block:
+With the installation's selected `pass` store, declare each required input before preparing it. Set `INPUT_KEY` to `secret-key`, `internal-token`, `lfs-jwt-secret`, `bootstrap-password` or, only when OIDC is selected, `oidc-client-secret`, and run this block once for that key:
 
 ```bash
 set +x
@@ -198,9 +210,12 @@ fi
 export INPUT_ENTRY SECRET_FORMAT
 ```
 
-Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-protected-input), skipping its interactive selection block. Validate all bindings before use. For genuinely new application keys/passwords, follow [Generate a genuinely new secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#generate-a-genuinely-new-secret) with the selected format. Existing entries are retrieved, never regenerated; existing supplied files use [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#import-an-existing-protected-file). Provider-issued OIDC secrets use [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret), not generation.
+Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-protected-input), skipping its interactive selection block. Validate the bindings. For each input:
 
-After encrypted readback succeeds, use [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs), preserving this required set and selecting each name as `INPUT` for its source/destination and retrieval blocks:
+- Generate keys or passwords only for genuinely new identities, using the [shared generation procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#generate-a-genuinely-new-secret) with the selected format.
+- [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#import-an-existing-protected-file) or [retain the supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret) from a native provider response. Never regenerate an existing entry or generate a provider's OIDC secret here.
+
+After encrypted readback, set `INPUT="$INPUT_ID"` to verify and retrieve a single input through the [shared source/destination and retrieval blocks](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs). For the complete fresh-install set, resolve the IDs below and run those blocks for each `INPUT`:
 
 ```bash
 INPUT_KEYS=(secret-key internal-token lfs-jwt-secret bootstrap-password)
@@ -218,13 +233,22 @@ for key in "${INPUT_KEYS[@]}"; do
 done
 ```
 
-Retrieval verifies matching existing working files and refuses mismatches. Bootstrap username/email are chosen nonsecret values, not generated credentials. Standalone operation without `pass` uses the same working files from independently decryptable custody; the native generation blocks below apply only to that path and genuinely new identities. Retain and verify custody before creating runtime Secrets.
+Existing working files must match; retrieval refuses mismatches. Bootstrap username and email are operator choices. Without `pass`, use the same paths and independently decryptable custody; only the [new-identity procedure](#prepare-native-identity-and-configuration) generates fresh standalone inputs. Verify custody before creating runtime Secrets.
 
 ## Optional external dependencies
 
-Choose at most one identity source and one backup source: the direct blocks below or their [composed provider branches](#optional-composition-with-keycloak-and-restic). Skip unselected dependencies; do not apply a direct issuer/repository and a composed binding together.
+Choose one route in each row. Do not combine a direct setting with a composed binding for the same dependency.
 
-For external OIDC, choose the provider-supplied issuer and render its client/callback requirements:
+| Dependency | Independent provider                           | Existing Bartl provider                                     | Omit                                                                                                                    |
+| ---------- | ---------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Login      | [External OIDC](#external-oidc)                | [Compose with Keycloak](#compose-with-an-existing-keycloak) | A new instance uses local accounts. Omission does not remove an existing native authentication source or account links. |
+| Backup     | [External Restic repository](#external-backup) | [Compose with Restic](#compose-with-an-existing-restic)     | No repository access or backup. `backup.enabled: false` explicitly disables backup.                                     |
+
+Complete login selection first, then backup. When both are settled, [prepare native identity and configuration](#prepare-native-identity-and-configuration).
+
+### External OIDC
+
+Select the supplied issuer and render the client and callback requirements:
 
 ```bash
 export OIDC_ISSUER=https://login.example.org/realms/acme
@@ -240,11 +264,13 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 yq '.oidc.requests[strenv(INSTANCE)]' "$CONNECTIONS"
 ```
 
-Register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The provider administrator owns that client, its secret, users and MFA. Select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) before importing the provider's actual secret; use the shared supplied-secret checkpoint for a native response or import an already supplied file. Retrieve the verified value without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. Standalone operators retain the same supplied bytes independently. On empty native state, omitting OIDC keeps local-only access and adds no identity-provider dependency. Omitting it later does not delete or disable preserved native sources or account links. For composed Keycloak use the dedicated section below instead. The package registers Forgejo's native authentication source during startup from the [rendered configuration](#render-configuration); provider administration credentials are never a runtime dependency.
+Have the provider administrator register a confidential authorization-code client with the declared callbacks/origins, S256 PKCE and no implicit/password grant. The administrator owns its users, MFA and secret.
+
+With `pass`, select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs), then import the actual secret or retain it directly from the provider response. Retrieve that input only, using `INPUT="$INPUT_ID"`. Without `pass`, supply the file directly from independent custody. Both paths use the verified bytes without a newline at `"$INSTALL_DIR/protected/oidc-client-secret"`. Continue with the selected backup route or [native identity](#prepare-native-identity-and-configuration).
 
 ### External backup
 
-For backup, supply a dedicated initialized HTTPS Restic repository and independently retained scoped inputs. An external service is sufficient. For an existing Bartlized Restic deployment use [Compose with an existing Restic](#compose-with-an-existing-restic) instead of this direct URL block.
+Supply a dedicated, initialized HTTPS Restic repository and independently retained scoped credentials. Set its direct URL here, or [compose with an existing Restic](#compose-with-an-existing-restic) instead:
 
 ```bash
 export REPOSITORY_URL=rest:https://backup.example.org/forgejo/
@@ -261,11 +287,11 @@ SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS
 
 #### Supply repository credentials
 
-For Bartlized Restic, keep this consumer terminal at this checkpoint. In a separate terminal [resume the selected Restic deployment](https://github.com/bartlapp/bartl-restic/blob/main/README.md#resume-an-existing-deployment), then follow [Connect an application](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) in the README matching its recorded package version. Select this consumer's `DEPLOYMENT` as `CONSUMER_DEPLOYMENT` and the selected repository as `REPOSITORY`. Return here after its scoped handoff; do not generate replacement credentials or run `restic init`. Compatible external credentials can be supplied directly.
+For a composed repository, keep this Forgejo shell open. In a separate terminal, [resume the selected Restic deployment](https://github.com/bartlapp/bartl-restic/blob/main/README.md#resume-an-existing-deployment) and follow [Connect an application](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) in the README for its recorded package version. Select Forgejo's `DEPLOYMENT` as `CONSUMER_DEPLOYMENT` and the selected repository as `REPOSITORY`. Return after the scoped handoff. Do not replace credentials or run `restic init`. External providers supply the same inputs directly.
 
-Put the supplied `password` (independent repository encryption key), `username`, `restPassword` and optional `ca.crt` in `"$INSTALL_DIR/repository/"`. Use one repository-scoped append-only transport credential for both backup and recovery; for native rest-server with `--private-repos --append-only`, its username is exactly the repository name (`forgejo` above). Restore retained inputs for existing history; never regenerate existing-history keys. `backupReader`/`readerSecret` and `backupWriter`/`writerSecret` name operation bindings, not different permissions. Destructive maintenance uses separately authorized filesystem access at the backup service, not an HTTP administrator account.
+Put `password` (the independent repository encryption key), `username`, `restPassword` and optional `ca.crt` in `"$INSTALL_DIR/repository/"`. Restore retained inputs for existing history. Backup and recovery use the same repository-scoped append-only transport credential. With native rest-server `--private-repos --append-only`, the username is the repository name (`forgejo` above). Reader and writer name operation bindings, not different permissions. Destructive maintenance requires separate authorized filesystem access at the backup service.
 
-Create the declared runtime Secret bindings when backup is selected. Defaults use one Secret; explicit distinct names remain supported and receive the same repository credential:
+Create the declared Secrets. The default is one Secret; if the chart declares two names, both receive the same inputs:
 
 ```bash
 BACKUP_SECRETS=$(yq -er '.credentials.bindings[strenv(INSTANCE)] |
@@ -276,15 +302,15 @@ while IFS= read -r BACKUP_SECRET; do
 done <<< "$BACKUP_SECRETS"
 ```
 
-Omission means no backup; explicit backup.enabled: false disables it. Schedule is empty by default (manual-only), timeZone UTC. Set an agreed schedule under services.<instance>.backup.schedule. Lookup or integrity errors never mean absent history. Serving processes receive no repository access.
+An empty schedule means manual-only; the default time zone is UTC. Set the agreed schedule under `services.<instance>.backup.schedule`. Serving processes receive no repository access. Lookup or integrity errors do not establish absent history. Continue with [native identity and configuration](#prepare-native-identity-and-configuration).
 
 ## Optional composition with Keycloak and Restic
 
-First operate the selected providers through their own release READMEs. Do not create their deployments, credentials or storage here. Consume current declarations from the selected provider releases, not guessed endpoints or provider CRs.
+Use existing providers and their version-matched READMEs. Read their declarations; do not guess endpoints or create provider deployments, storage or credentials here.
 
 ### Compose with an existing Keycloak
 
-For Keycloak instead of direct oidc.issuer, select its retained deployment and declaration file:
+Select the retained Keycloak deployment instead of setting `oidc.issuer`:
 
 ```bash
 export KC_DEPLOYMENT="${KC_DEPLOYMENT:-keycloak}"
@@ -299,7 +325,7 @@ KC_CONNECTIONS="$KC_DIR/connections.yaml"
 printf 'cd %q\n' "$KC_DIR"
 ```
 
-Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Keycloak deployment. Follow its [Prepare the recorded chart for Helm operations](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations) procedure in the matching version-bound README. This refreshes the declaration at `KC_CONNECTIONS` without reinstalling Keycloak. Return to this unchanged consumer shell only after preparation succeeds:
+Keep this Forgejo shell open. In a separate direnv-hooked Bash terminal, run the printed `cd`, wait for the next prompt and follow Keycloak's [recorded-chart preparation](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations) in the matching README. It refreshes `KC_CONNECTIONS` without reinstalling. Return to this shell when it succeeds:
 
 ```bash
 yq -i '.services[strenv(INSTANCE)].identityProvider = strenv(KC_INSTANCE)' "$VALUES"
@@ -322,9 +348,9 @@ yq -i '.resolved.oidc.bindings[strenv(INSTANCE)] = {
 
 ### Provision the native Keycloak client
 
-The provider binding must match `identityProvider`; refresh it when provider choices change. Supply a current authorized master-realm administrator at `$INSTALL_DIR/protected/keycloak-admin/{username,password}`, with usable `admin-cli` password grant, realm/client creation/read/secret access and no interactive required actions. Use independently retained current credentials, not obsolete bootstrap inputs. They are preparation-only, never a Forgejo runtime credential.
+The resolved binding must match `identityProvider`; refresh it when the provider choice changes. Supply a current authorized master-realm administrator in `$INSTALL_DIR/protected/keycloak-admin/{username,password}`. It needs usable `admin-cli` password grant, realm/client creation and read access, client-secret access and no interactive required actions. These files are preparation inputs, not Forgejo runtime credentials.
 
-If the consumer's administrator files are not already supplied, retrieve the current credential from independent custody. For an unchanged initial administrator, its retained directory is `$KC_DIR/credentials/bootstrap`; after rotation or replacement, select the directory holding the authorized current administrator instead. Do not query or reset runtime Secrets to recover an obsolete bootstrap password:
+If the files are absent, retrieve the current credential from independent custody. Use `$KC_DIR/credentials/bootstrap` only if the initial credential is unchanged; after rotation or replacement, select the current administrator's retained directory. Do not look up or reset runtime Secrets to recover an obsolete bootstrap password:
 
 ```bash
 export KC_ADMIN_INPUTS="${KC_ADMIN_INPUTS:-$KC_DIR/credentials/bootstrap}"
@@ -336,13 +362,13 @@ mkdir -p "$INSTALL_DIR/protected/keycloak-admin"
 )
 ```
 
-If this provider's HTTPS endpoint needs a supplied private/staging root, select its complete trusted PEM bundle for native curl in this shell before the commands below:
+If Keycloak uses a private or staging CA, select a complete validating PEM bundle for this shell's curl:
 
 ```bash
 export CURL_CA_BUNDLE=/absolute/path/to/supplied/operator-ca-bundle.pem
 ```
 
-Otherwise keep curl's default trust. This does not configure Forgejo's runtime trust; supply that separately under [custom client CA trust](#custom-client-ca-trust). Never disable TLS verification. Inspect the realm and declared client:
+Otherwise keep curl's default trust. Configure [Forgejo's outbound trust](#custom-client-ca-trust) separately if needed. Never disable verification. Inspect the realm and declared client:
 
 ```bash
 ADMIN_DIR="$INSTALL_DIR/protected/keycloak-admin"
@@ -364,7 +390,7 @@ yq -o=json '.oidc.requests[strenv(INSTANCE)]' "$INSTALL_DIR/forgejo-connections.
 cat "$CLIENT_WORK/client.json"
 ```
 
-For an absent authorized realm only, create it once; otherwise preserve the enabled realm/users:
+Create the realm only if it is absent and creation is authorized. Otherwise preserve the enabled realm and its users:
 
 ```bash
 jq -n --arg realm "$REALM" '{realm: $realm, enabled: true}' > "$CLIENT_WORK/realm.json"
@@ -382,7 +408,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 jq . "$CLIENT_WORK/clients.json"
 ```
 
-If absent and authorized, create it. Otherwise inspect the existing callbacks/origins, enabled confidential standard flow, S256 PKCE and disabled implicit/direct grants/service accounts. Reconcile differences deliberately, never reset a restored client:
+Create the client only if absent and authorized. Otherwise inspect callbacks/origins, enabled confidential standard flow, S256 PKCE and disabled implicit/direct grants and service accounts. Reconcile differences deliberately; never reset a restored client:
 
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
@@ -392,7 +418,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 
 #### Retrieve the existing client secret
 
-Retrieve its existing secret with GET, not rotating POST. Before this block, store-backed operators select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) and complete shared binding validation, but not generation or retrieval. The native value goes directly to encrypted custody without a plaintext response file:
+Read the current secret with GET; POST rotates it. With `pass`, select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) and validate the binding, but do not generate or retrieve it yet. The following block avoids a plaintext secret response file:
 
 ```bash
 set +x
@@ -408,7 +434,7 @@ INPUT_VALUE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 unset TOKEN
 ```
 
-With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret) with this `INPUT_ID` and unexported `INPUT_VALUE`; it compares an existing entry and refuses mismatches without mutating the provider. Then retrieve `INPUT="$INPUT_ID"` through shared retrieval into the recorded working file. Without `pass`, compare or publish the supplied bytes directly:
+With `pass`, [retain the supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret) using `INPUT_ID` and the unexported `INPUT_VALUE`, then [retrieve](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs) `INPUT="$INPUT_ID"` to the recorded path. A mismatched existing entry stops the handoff without changing Keycloak. Without `pass`, use this block to compare or write the supplied bytes:
 
 ```bash
 (
@@ -426,17 +452,17 @@ With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bart
 unset INPUT_VALUE
 ```
 
-Run only the applicable custody branch above. After successful retention/retrieval, remove the preparation-only response files:
+After the applicable custody path succeeds, remove the preparation-only response files:
 
 ```bash
 rm -r "$CLIENT_WORK"
 ```
 
-Configure users and MFA through native Keycloak administration. Provider registration does not automatically link native Forgejo accounts. Continue with the optional Restic composition if selected; otherwise proceed to [native identity and configuration](#prepare-native-identity-and-configuration).
+Configure users and MFA in Keycloak. Registration does not link native Forgejo accounts. Continue with the selected backup route or [native identity and configuration](#prepare-native-identity-and-configuration).
 
 ### Compose with an existing Restic
 
-Starting condition: no direct repository override and a dedicated admitted repository. Select the provider's retained deployment and derive its current declaration path from the retained placement. Supply scoped credentials at the shared handoff after this block:
+Use this route for a dedicated admitted repository with no direct `backup.repository` override. Select the retained Restic deployment and repository:
 
 ```bash
 export RESTIC_DEPLOYMENT="${RESTIC_DEPLOYMENT:-restic}"
@@ -452,7 +478,7 @@ RESTIC_CONNECTIONS="$RESTIC_DIR/restic-connections.yaml"
 printf 'cd %q\n' "$RESTIC_DIR"
 ```
 
-Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Restic deployment. Follow its [Prepare chart-backed operations](https://github.com/bartlapp/bartl-restic/blob/main/README.md#prepare-chart-backed-operations) procedure in the matching version-bound README. This refreshes the declaration at `RESTIC_CONNECTIONS` without reinstalling Restic. Return to this unchanged consumer shell only after preparation succeeds:
+Keep this Forgejo shell open. In a separate direnv-hooked Bash terminal, run the printed `cd`, wait for the next prompt and follow Restic's [chart-backed preparation](https://github.com/bartlapp/bartl-restic/blob/main/README.md#prepare-chart-backed-operations) in the matching README. It refreshes `RESTIC_CONNECTIONS` without reinstalling. Return to this shell when it succeeds:
 
 ```bash
 BACKUP_REPOSITORY=$(yq -er '.backup.providers[strenv(RESTIC_INSTANCE)].repositories[strenv(REPOSITORY_NAME)].repository' "$RESTIC_CONNECTIONS")
@@ -471,11 +497,11 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
-Preserve keys and transport passwords. Refresh derived bindings after provider choices change; declarations neither create a repository nor prove protection. Follow [Supply repository credentials](#supply-repository-credentials) to deliver the scoped files and create the runtime Secrets, then continue with [native identity and configuration](#prepare-native-identity-and-configuration). Backup-only composition does not require Keycloak administration.
+Refresh the resolved binding when the provider choice changes. A declaration does not create or protect a repository. [Supply repository credentials](#supply-repository-credentials), then continue with [native identity and configuration](#prepare-native-identity-and-configuration). Backup alone needs no Keycloak administration.
 
 ## Prepare native identity and configuration
 
-For a fresh installation with `pass`, complete [Retain application inputs](#retain-application-inputs) for the three identity keys and bootstrap password, then retrieve their verified bytes. `LFS_JWT_SECRET` requires 32 random bytes encoded as unpadded base64url; a hexadecimal value makes Forgejo generate a replacement key. For recovery, retrieve the retained identity instead. Only standalone operation without `pass` generates the new identity directly into empty working files:
+For a fresh instance, prepare three native identity keys and the bootstrap password. With `pass`, [retain and retrieve them](#retain-application-inputs) and skip both standalone generation blocks. Without `pass`, generate only genuinely new inputs into empty files. `LFS_JWT_SECRET` must be 32 random bytes encoded as unpadded base64url; hexadecimal makes Forgejo replace the key. For recovery, use [retained inputs](#recover-working-inputs-on-a-replacement), not these generation blocks.
 
 ```bash
 (
@@ -488,7 +514,7 @@ For a fresh installation with `pass`, complete [Retain application inputs](#reta
 )
 ```
 
-For fresh bootstrap, choose the local recovery administrator. With `pass`, the password must already have been encrypted, verified and retrieved above; skip the standalone password-generation block:
+Both fresh-install routes choose a local recovery administrator and supply its username and email:
 
 ```bash
 export ADMIN_USER=forgejo-admin
@@ -509,16 +535,18 @@ Only for a genuinely new standalone password without `pass`:
 )
 ```
 
-After custody verification, both paths create the same runtime binding:
+After verifying custody of the bootstrap inputs, create their runtime Secret:
 
 ```bash
 BOOTSTRAP_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].bootstrap.secretName' "$CONNECTIONS")
 kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BOOTSTRAP_SECRET" --from-file="$INSTALL_DIR/protected/bootstrap/"
 ```
 
+If needed, [set outbound client trust](#custom-client-ca-trust), then [render configuration](#render-configuration) and [install](#install-and-observe). Skip the replacement-only input procedure below.
+
 ### Recover working inputs on a replacement
 
-After selecting the replacement deployment, retarget this instance's retained application-input destinations before retrieval. This moves disposable working copies, not secret ownership: preserve encrypted entries and additional consumers. Do not retarget inputs still needed at an independently active destination. Standalone operators instead supply the same retained files under the target `protected/` directory.
+In the selected target, retarget this instance's `pass` working copies before retrieval. Preserve encrypted entries, ownership and additional consumers. Do not retarget inputs still needed at an independently active destination. Without `pass`, supply retained files under the target `protected/` directory and skip the retargeting and retrieval blocks.
 
 ```bash
 (
@@ -545,7 +573,7 @@ After selecting the replacement deployment, retarget this instance's retained ap
 )
 ```
 
-Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
+Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record). Resolve the required set below, then set `INPUT` to each resulting ID and run the [shared source/destination and retrieval blocks](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs):
 
 ```bash
 INPUT_KEYS=(secret-key internal-token lfs-jwt-secret)
@@ -563,13 +591,13 @@ for key in "${INPUT_KEYS[@]}"; do
 done
 ```
 
-Missing required bindings block store-backed recovery. Matching target files are verified; mismatches stop recovery rather than being overwritten. Bootstrap credentials remain retained at their original binding, not delivered to restored state. Changing bootstrap files never changes an existing native administrator password; retain an authorized current credential after a native account-password change. Identity keys are preserved unchanged across supported recovery/replacement, not routinely rotated.
+Missing bindings or mismatched files stop recovery. Preserve identity keys unchanged. Restored state does not use bootstrap credentials; keep their original binding. Changing bootstrap files does not reset a native password. Retain the current authorized administrator credential after a native password change.
 
 ### Custom client CA trust
 
-Leave this unset for ordinary production trust. For a private CA or an explicitly isolated staging-ACME test, supply a PEM bundle containing the intended public roots and additional CA certificates. This is outbound Forgejo client trust, not an ingress certificate, an OIDC identity or a backup member. Retain the supplied bundle and selection independently under `protected/client-ca/`; replacement and reinstall recreate the same configuration Secret from those files. Do not put staging roots into normal production inputs.
+Leave this unset for normal public trust. For a private CA or isolated staging-ACME test, supply and retain a complete PEM bundle of the intended public and additional roots. It sets outbound Forgejo client trust, not ingress TLS, OIDC identity or Restic trust. Keep staging roots out of production inputs. Replacement and reinstall use the retained pair under `protected/client-ca/`.
 
-Select the supplied bundle once, before [Render configuration](#render-configuration) creates the configuration Secret:
+Select the bundle before [rendering configuration](#render-configuration):
 
 ```bash
 export CLIENT_CA_BUNDLE="${CLIENT_CA_BUNDLE:-/absolute/path/to/supplied/ca-bundle.pem}"
@@ -578,13 +606,13 @@ cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
 printf '%s' /configuration/ca-bundle.pem > "$INSTALL_DIR/protected/client-ca/SSL_CERT_FILE"
 ```
 
-The optional `SSL_CERT_FILE` selects outbound Forgejo trust for web, preparation and authentication-source operations. Empty, unreadable or malformed supplied bundles are refused before state mutation. Without it, native default trust applies. Browser, workstation, Git and Restic trust remain separate; never bypass certificate or hostname verification.
+`SSL_CERT_FILE` selects the bundle for Forgejo web, preparation and authentication-source operations. An empty, unreadable or malformed bundle blocks state mutation. Browser, workstation, Git and Restic trust remain separate; never bypass certificate or hostname verification.
 
-After changing or removing the supplied trust, repeat [Render configuration](#render-configuration), then [Restart](#restart) a running application so its native clients reload trust. A stopped application uses the change on its next explicit start. Remove both retained client-CA files to return to default trust. Verify a fresh OIDC login through discovery, token exchange and userinfo; startup or auth-source registration alone is insufficient.
+After changing trust, [render configuration](#render-configuration) and [restart](#restart) a running deployment, or let a stopped one load it on its next explicit start. Remove both retained files to restore defaults. Verify a fresh OIDC login through discovery, token exchange and userinfo; startup alone is not enough.
 
 ### Render configuration
 
-Starting condition: the selected chart and current declarations are available, together with the deployment's retained native identity, any client-CA inputs and, when OIDC is selected, its retained supplied client secret. For an existing deployment, [prepare the chart-backed operation](#prepare-a-chart-backed-operation) first. Use this same recipe for installation, replacement and configuration changes. It does not generate identity, bootstrap credentials or provider secrets:
+Use the selected chart, current declarations, retained identity and any selected client CA and OIDC secret. For an existing deployment, first [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Use the same render for installation, replacement and changes; it does not generate credentials:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -610,7 +638,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CONFIG_SECRET
   kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=forgejo-preparation -f -
 ```
 
-Rendering starts from the chart template, not an old app.ini. It supplies native paths, URLs/ports and disabled-effect settings. Optional `.configuration.<instance>.oidc.registration` is a JSON string containing `name`, `clientId` and `discoveryUrl`; it becomes `oidc.json`, alongside the raw supplied `oidc-client-secret`, in the existing configuration Secret. Without an OIDC selection neither file is included. Retain configuration/identity independently before installation. Backup captures native state, the owned OIDC source receipt and identity/version/integrity metadata; target configuration, TLS and repository credentials remain separate recovery inputs.
+The chart renders a fresh `app.ini` with native paths, URLs/ports and disabled effects; do not reuse the source's file. With OIDC, the configuration Secret also includes `oidc.json` (source name, client ID and discovery URL) and the raw `oidc-client-secret`. Capture preserves native state, the owned OIDC source receipt and identity, version and integrity metadata. Target configuration, TLS and repository credentials are separate recovery inputs.
 
 ### Retain independently usable inputs
 
@@ -625,17 +653,17 @@ Rendering starts from the chart template, not an old app.ini. It supplies native
 | `protected/app.ini`                                                 | Regenerated deployment configuration containing retained identity; protect its bytes, but do not reuse source URLs blindly.                                                             |
 | `tls/{fullchain.pem,key.pem}`                                       | Independently supplied deployment certificate/key, when selected instead of target issuance.                                                                                            |
 
-Keep independently decryptable custody of the required instance inputs, static installation record, exact artifacts, cluster access and authorized DNS/routing access outside the covered failure and administrative domain. Use the installation's authorized encrypted store or offline medium; no company tooling or `pass` is required. Record how a successor retrieves these files to the exact paths above without relying on this workstation, cluster or Keycloak. Before handover, have that successor retrieve inputs without displaying values, restore a retained point with its append-only credential and encryption key, and verify useful HTTP/SSH behavior plus new work and a subsequent usable point. Chart caches, temporary Keycloak token/client work directories, bootstrap-only inputs and generated configuration are not substitutes for retained keys/history.
+Retain required inputs outside the covered failure and administrative domain with an authorized encrypted store or offline medium. A successor must be able to retrieve them to these paths without the original workstation, cluster or Keycloak. Keep exact artifacts, the installation record and authorized cluster and DNS/routing access there too. Temporary Keycloak files, chart caches, generated configuration and bootstrap-only credentials do not substitute for retained keys and history.
 
-For installation-wide custody, keep repository encryption keys and append-only transport access distinct from the backup service's filesystem maintenance authority. Only copy the instance inputs needed by a replacement; do not copy preparation administrator or first-initialization credentials into every target.
+Keep filesystem maintenance authority separate from repository encryption and append-only transport access. Copy only the instance inputs needed by a replacement, not preparation administrators or first-initialization credentials.
 
 ## Install and observe
 
 ### Create the application once
 
-After claims and Secrets are ready, install the CRD and create the full native application before installing the release. This initializes runtime intent once and supplies Helm ownership metadata. Never apply this creation manifest to an existing resource; ordinary operation patches the live CR instead. Do not adopt an older API or management resource.
+After preparing claims and Secrets, install the CRD and create the application once with Helm ownership metadata. Never replay this creation block on an existing resource or adopt an older API or management resource.
 
-Select the new target's runtime intent here: leave `INITIAL_RUNNING=true` for immediate startup, or choose `false` to install stopped without preparation or serving workloads. This choice is explicit for each new CR, including replacement and reinstall; never inherit a source's stopped intent or an earlier shell value.
+Choose `INITIAL_RUNNING=true` to start now or `false` to install without preparation or serving workloads. Choose it on every new CR, including replacement and reinstall; do not copy source intent or reuse an earlier shell value:
 
 ```bash
 export INITIAL_RUNNING=true
@@ -654,7 +682,7 @@ helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
 unset INITIAL_RUNNING
 ```
 
-The controller is installed next. Helm renders static fields, never `running`. These Helm 4 procedures explicitly use client-side updates: the precreated CR keeps independent runtime intent, and later static changes do not conflict with its original field manager. Explicitly selected intent belongs to the new target, not inherited source state. If creation succeeded but installation failed, inspect that CR and release before continuing; do not replay `create`.
+Helm 4 uses client-side updates here so its static changes do not conflict with the precreated CR's field manager. Helm does not render `running`; patch the live CR for runtime changes. If creation succeeded but Helm failed, inspect the CR and release before continuing rather than replaying creation.
 
 ### Install the release
 
@@ -681,27 +709,25 @@ else
 fi
 ```
 
-For a stopped installation require current-generation Stopped and no preparation or serving Pods/Jobs; the controller remains available. Stop here: skip HTTP/SSH, OIDC and useful-service acceptance until an explicit [Start](#start). After starting, repeat the running acceptance commands above without rerunning `helm install`, then continue with the checks below.
+For a stopped installation require current-generation `Stopped` and no preparation or serving Pods/Jobs; the controller remains available. Skip service acceptance until an explicit [Start](#start). Then run the running-install checks above without repeating `helm install`.
 
-Require current-generation Ready and the intended native version, trusted HTTPS and actual SSH reachability. Verify the installation's agreed useful behavior through its real endpoints: authenticated clone/push and the LFS, collaboration, artifact and permission features actually used. Check retained SSH host identity. LFS returns absolute object URLs, so use the real configured hostname, not client-side URL rewriting. The broad synthetic feature matrix belongs to package qualification; a successful Helm invocation alone is not acceptance.
-
-The bounded HTTPS check also waits for ingress to observe the prepared Secret. Every attempt verifies trust and hostname. A persistent failure stops acceptance.
+For a running installation require current-generation `Ready`, the intended native version, trusted HTTPS and working Git over SSH. The bounded HTTPS check waits for ingress to see the Secret without relaxing trust or hostname checks; persistent failure stops acceptance. Use the real configured hostname, especially for LFS's absolute object URLs. Verify the LFS, collaboration, artifact and permission features the installation uses. Use the checks below for login, SSH identity and private clone/push; full release qualification is separate.
 
 ### Verify package-owned OIDC startup
 
-When OIDC is selected, startup reads the configuration and inspects retained native auth state before opening web access. It creates an absent source through Forgejo's native procedure only when no previous owned source receipt exists. Without a receipt, an existing or restored source is reused only if it is active OAuth2 with provider `openidConnect` and exactly matches the selected source name, client ID, discovery URL, supplied secret and default scopes (`openid`, `profile`, `email`). A mismatch is refused. A matching source is not modified; the package retains its source-ID/configuration receipt. Capture and restore preserve that receipt, the native source, account links and policy fields; unchanged input does not update the source.
+With OIDC selected, Forgejo checks native authentication state before opening web access. It creates a missing source only if there is no prior owned-source receipt. Without a receipt it reuses an existing source only if it is active OAuth2 with provider `openidConnect` and exactly matches source name, client ID, discovery URL, supplied secret and scopes (`openid`, `profile`, `email`). It records the source ID and configuration without changing a matched source. Capture and restore preserve the receipt, source, account links and policies.
 
-A missing client secret, conflicting or duplicate source, missing previously owned source, or changed source name/issuer/client blocks serving. Correct the retained inputs or resolve the conflict through native administration, [render configuration](#render-configuration) when inputs changed, then [Restart](#restart). Do not clear lifecycle markers; uncertain native mutation remains unavailable until its state is established.
+A missing secret, conflicting or duplicate source, missing previously owned source or changed source identity blocks serving. Correct the inputs or resolve the conflict through native administration, [render](#render-configuration) if inputs changed, then [restart](#restart). Do not clear lifecycle markers or resume uncertain native mutation.
 
-Keep tested local-administrator access for provider outages. A returned discovery connection, TLS or HTTP error can leave local login and Git ready while OIDC is unavailable. A stalled discovery request can block native startup, so restart availability is not bounded during arbitrary identity-provider/network hangs.
-
-After provider recovery, retry fresh login; no application restart is required. An outage preventing new source registration or secret update leaves serving unavailable until that native operation succeeds. An incorrect client secret can pass registration and Ready but fail login; correct it through [secret rotation](#rotate-the-oidc-client-secret), not source recreation. Automatic account linking is disabled; matching unverified email is not identity. Complete the fresh-login check below after installation, restore or rotation.
+Keep tested local-administrator access. A discovery connection, TLS or HTTP error may leave local login and Git available while OIDC is down; retry fresh login after provider recovery, without restarting. A hung discovery request can block startup, as can an outage that prevents registration or secret update. A wrong secret can pass registration and Ready but fail login; [rotate it](#rotate-the-oidc-client-secret) rather than recreating the source. Automatic account linking is disabled; matching unverified email does not establish identity.
 
 ### Check useful browser login and private Git work
 
-With OIDC configured, open `FORGEJO_URL` in a fresh browser session with the selected validating trust. Select the configured provider, complete its login and required MFA, and check that the resulting Forgejo account is the intended ordinary non-administrator. Log out and repeat login; Ready alone does not test the supplied client secret. Keep local recovery-administrator credentials separately available.
+Use the deployment's declared `FORGEJO_URL`, `SSH_HOST` and `SSH_PORT`. In a fresh browser session with validating trust, sign in with an ordinary local account or, if OIDC is selected, complete provider login and required MFA. Verify the intended non-administrator account. For OIDC, log out and repeat; `Ready` does not test the secret. Keep local recovery-administrator access separate.
 
-In that account, add the operator's supplied SSH public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then select its displayed owner and repository name below. Use the authorized SSH identity through your normal agent and prepared SSH configuration. Match the selected SSH hostname and port with the intended endpoint before first contact; `git ls-remote` uses the [prepared workstation's SSH trust policy](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Establish trust before the strict batch checks. Do not accept a changed key merely because DNS now points elsewhere or bypass verification. Forgejo's server-owned private SSH identity remains application state preserved by backup and recovery. These commands require Git's operator name/email already configured. The strict commands retain native SSH configuration and agent access; if you use an explicit Git SSH command for configuration or identity selection, preserve those options when applying the strict checks:
+In that account, add the supplied public key under **Settings → SSH / GPG Keys**. Create a private repository without initialization, then set its displayed owner and name below. Configure Git's operator name/email and use the authorized SSH identity through the normal agent and SSH configuration. Before `git ls-remote`, match `SSH_HOST` and `SSH_PORT` to the intended endpoint and follow the [workstation SSH trust policy](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Establish trust before strict batch checks. Stop on an unexpected host key; DNS movement does not authorize accepting it. Backup and recovery preserve Forgejo's server-owned host key in native state.
+
+If you supply an explicit Git SSH command for configuration or identity selection, keep those options in the strict commands:
 
 ```bash
 export GIT_OWNER=oidc-user
@@ -718,18 +744,71 @@ GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' git clone --
 cmp "$GIT_WORK/README.txt" "$GIT_WORK/readback/README.txt"
 ```
 
-Read the commit and file in the authenticated browser, create an issue and confirm that a separate anonymous browser session cannot read the private repository. Keep the selected repository and established SSH trust for post-restart checks. After [Start](#start) or [Restart](#restart), repeat fresh provider login, read the same private repository and issue, and fetch through the same strict SSH path:
+Read the commit and file in the authenticated browser, create an issue and verify anonymous access is denied in a separate session. Keep the repository and established SSH trust. After [start](#start) or [restart](#restart), repeat fresh login (through the provider if selected), read the same repository and issue, and fetch through the same strict SSH path:
 
 ```bash
 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' git -C "$GIT_WORK/readback" fetch origin
 git -C "$GIT_WORK/readback" show origin/main:README.txt
 ```
 
-This is the small useful-service check, not a repeat of the release's full feature/failure matrix.
+## Resume an existing deployment
+
+### Load retained context
+
+Enter the actual retained deployment directory in direnv-hooked Bash. For a replacement, use the nested `deployments/<deployment>` directory:
+
+```bash
+cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1/applications/forgejo"
+```
+
+Wait for the next prompt so direnv loads the recorded context, namespace, release and paths:
+
+```bash
+set -euo pipefail
+umask 077
+```
+
+Status, stop/start, native restart, capture and publication retry need only this context, not a local chart or working credential files.
+
+### Inspect an installed deployment
+
+Inspect the live application and its operation status:
+
+```bash
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
+```
+
+### Prepare a chart-backed operation
+
+From retained context, use this before Helm or a configuration render. Reacquire only the recorded chart if missing, then refresh connection declarations. The application need not be running:
+
+```bash
+if [ ! -d "$CHART" ]; then
+  mkdir -p "$WORK_DIR/packages/$PACKAGE"
+  CHART_STAGE=$(mktemp -d "$WORK_DIR/packages/.forgejo.XXXXXX")
+  helm pull "$CHART_REF" --version "$PACKAGE_VERSION" --untar --untardir "$CHART_STAGE"
+  mv "$CHART_STAGE/bartl-forgejo" "$CHART"
+  rm -r "$CHART_STAGE"
+fi
+helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
+  --set-string deployment="$DEPLOYMENT" \
+  --set-string renderMode=connections --show-only templates/connections.yaml > "$INSTALL_DIR/forgejo-connections.yaml"
+CONNECTIONS="$INSTALL_DIR/forgejo-connections.yaml"
+FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECTIONS")
+FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
+SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
+SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
+```
+
+If configuration work needs missing application inputs, use the [replacement section's required set and retrieval](#recover-working-inputs-on-a-replacement) without retargeting the existing deployment. Use the current retained bindings, not newly generated keys, bootstrap resets or live Secrets.
+
+## Maintain OIDC login
+
+For ongoing login failures, see [OIDC startup and provider outages](#verify-package-owned-oidc-startup). To change only the client secret, start at [rotation](#rotate-the-oidc-client-secret); it links the Keycloak read when needed.
 
 ### Authenticate for a Keycloak secret read
 
-Use this read-only handoff for a later secret rotation, not the realm/client creation blocks. In the retained consumer context, select the recorded Keycloak deployment. Supply the authorized current administrator files at `$INSTALL_DIR/protected/keycloak-admin/{username,password}` as in [Provision the native Keycloak client](#provision-the-native-keycloak-client), with the same validating curl trust. The retained provider declaration must be current; refresh a missing/outdated declaration through the provider's [recorded-chart preparation](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations), not provider reinstallation.
+Use this read-only handoff for [rotation](#rotate-the-oidc-client-secret), not realm/client creation. In the retained Forgejo context, select the recorded Keycloak deployment. Supply the current authorized administrator files and validating curl trust from [Keycloak client preparation](#provision-the-native-keycloak-client). If its declaration is missing or stale, refresh it through Keycloak's [recorded-chart preparation](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations), not reinstallation.
 
 ```bash
 set +x
@@ -761,13 +840,13 @@ REALM_PATH=$(jq -nr --arg realm "$REALM" '$realm | @uri')
 ADMIN_URL="$KC_URL/admin/realms/$REALM_PATH"
 ```
 
-Run only the GET extraction block at [Retrieve the existing client secret](#retrieve-the-existing-client-secret). It returns the actual secret in unexported `INPUT_VALUE` and unsets `TOKEN`. Return to rotation for encrypted retention, replacement of the disposable working file and cleanup; do not run the realm/client creation blocks.
+Run only the GET extraction block at [Retrieve the existing client secret](#retrieve-the-existing-client-secret). It sets unexported `INPUT_VALUE` and unsets `TOKEN`. Return to rotation for retention and cleanup; skip all creation and initial-delivery blocks.
 
 ### Rotate the OIDC client secret
 
-Starting condition: the same source name, issuer and client ID remain selected, publication is complete and no capture/native work is executing. Coordinate rotation through the provider's native administration procedure and agree the login interruption if it cannot overlap secrets. Retain the new supplied raw secret without a newline; this operation changes neither the provider/client identity nor account linking. Changing source name, issuer or client ID is an identity migration, not a supported secret rotation.
+Keep the same source name, issuer and client ID; a change to any of them is an identity migration, not secret rotation. Finish publication and wait for capture and other native work to end. Coordinate the provider's rotation and any login interruption if old and new secrets cannot overlap. Retain the new raw secret without a newline.
 
-In the [retained deployment context](#load-retained-context), store-backed operators select `INPUT_KEY=oidc-client-secret` with [Retain application inputs](#retain-application-inputs), stopping after the selection block. Select a new explicit encrypted entry; preserve the former entry for coordinated rollback:
+In the [retained deployment context](#load-retained-context), if using `pass`, set `INPUT_KEY=oidc-client-secret` and run only the [selection block](#retain-application-inputs). Select a new encrypted entry and keep the former entry for coordinated rollback:
 
 ```bash
 PREVIOUS_ENTRY="$INPUT_ENTRY"
@@ -780,9 +859,9 @@ export INPUT_ENTRY
 yq -i '.protectedInputs[strenv(INPUT_ID)].credential.passEntry = strenv(INPUT_ENTRY)' "$VALUES"
 ```
 
-Run shared binding validation. Supply the actual new provider value in unexported `INPUT_VALUE`: for composed Keycloak follow [Authenticate for a Keycloak secret read](#authenticate-for-a-keycloak-secret-read) and its GET-only extraction handoff; for another provider, unset `INPUT_VALUE` before assigning its native secret-read result. Then run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret). Retain the old working file until encrypted readback succeeds. Then remove only that disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination; this also works after replacement because recovery retargeted the binding. Remove `CLIENT_WORK` after successful retrieval when the Keycloak handoff created it. Standalone operators supply and independently retain the actual new provider secret at the same working path.
+With `pass`, validate the new binding. For Keycloak, [authenticate for the read](#authenticate-for-a-keycloak-secret-read) and follow its GET-only handoff. For another provider, unset `INPUT_VALUE` before setting this unexported variable from the native secret-read result. [Retain the supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret), then, only after encrypted readback, remove the disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination. Remove `CLIENT_WORK` after successful retrieval if the Keycloak handoff created it. Without `pass`, supply the actual new secret at the same path and retain it independently.
 
-Preserve the new input in the installation's independently usable protected custody. [Prepare the chart-backed operation](#prepare-a-chart-backed-operation), then run [Render configuration](#render-configuration) in this same shell. Apply the secret to a running deployment without starting an intentionally stopped one:
+[Prepare the chart-backed operation](#prepare-a-chart-backed-operation) and [render configuration](#render-configuration) in this shell. Reload the secret only if the deployment is running:
 
 ```bash
 RUNNING=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json |
@@ -794,62 +873,11 @@ if [ "$RUNNING" = true ]; then
 fi
 ```
 
-Startup updates only the retained source's secret, preserving policy and account links. Managed-field drift is refused. After interrupted rotation, startup accepts only the unchanged prior configuration or the exact intended outcome on the same source ID and binding; other outcomes remain unavailable. A stopped instance uses the new input on its next explicit [Start](#start). Once running, complete the [fresh-login check](#check-useful-browser-login-and-private-git-work). If update fails, correct provider/inputs and retry normal startup without clearing markers or creating another source.
-
-## Resume an existing deployment
-
-### Load retained context
-
-In direnv-hooked Bash, enter the actual retained deployment directory; a replacement uses its nested `deployments/<deployment>` directory.
-
-```bash
-cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1/applications/forgejo"
-```
-
-At the next prompt, the deployment context file has loaded this deployment's recorded cluster access, namespace, release and installation paths:
-
-```bash
-set -euo pipefail
-umask 077
-```
-
-Context alone is sufficient for status, stop/start, capture/publication retry and native restart. These operations neither download a chart nor render declarations or recreate credentials.
-
-### Inspect an installed deployment
-
-For status inspection of an application expected to exist:
-
-```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
-```
-
-### Prepare a chart-backed operation
-
-Starting condition: retained context loaded. Use this preparation only before a Helm operation or configuration/connection rendering. Reacquire the recorded chart when absent and refresh declarations; restore protected inputs only when the selected operation needs them. No running application is required:
-
-```bash
-if [ ! -d "$CHART" ]; then
-  mkdir -p "$WORK_DIR/packages/$PACKAGE"
-  CHART_STAGE=$(mktemp -d "$WORK_DIR/packages/.forgejo.XXXXXX")
-  helm pull "$CHART_REF" --version "$PACKAGE_VERSION" --untar --untardir "$CHART_STAGE"
-  mv "$CHART_STAGE/bartl-forgejo" "$CHART"
-  rm -r "$CHART_STAGE"
-fi
-helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" \
-  --set-string renderMode=connections --show-only templates/connections.yaml > "$INSTALL_DIR/forgejo-connections.yaml"
-CONNECTIONS="$INSTALL_DIR/forgejo-connections.yaml"
-FORGEJO_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$CONNECTIONS")
-FORGEJO_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$CONNECTIONS")
-SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECTIONS")
-SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
-```
-
-When configuration work needs missing application working files, use the required-set and shared retrieval blocks under [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement), without retargeting the existing deployment. Read current encrypted entries from their retained bindings; do not generate identity, reset bootstrap credentials or fetch runtime Secrets.
+Startup updates only the retained source's secret; policy and account links stay unchanged. Following interruption, only the previous configuration or the exact intended outcome on the same source ID and binding is accepted; other drift blocks serving. A stopped deployment uses the change on its next explicit [start](#start). When running, verify [fresh login](#check-useful-browser-login-and-private-git-work). If the update fails, correct the provider or inputs and retry ordinary startup without clearing markers or recreating the source.
 
 ## Capture and retry publication
 
-Load [retained context](#load-retained-context) only; no chart preparation is needed. Start from a deployment with backup configured. Complete pending publication with its original state/staging claims and native version before changing those inputs or uninstalling. A new capture may use running or already-prepared stopped state; it never initializes empty stopped state merely to make a backup. The controller owns drainage, stopped copy, permitted resumption and publication. For final writes before replacement or removal use [atomic capture-and-stop](#capture-final-writes-before-source-stop).
+Load [retained context](#load-retained-context) for a deployment with backup configured. The controller drains writers, copies stopped state, resumes only when allowed, and publishes to Restic. Capture can use running or previously prepared stopped state, but does not initialize an empty stopped installation. For final writes before replacement or removal, use [atomic capture and stop](#capture-final-writes-before-source-stop).
 
 ```bash
 REQUEST="manual-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 8)"
@@ -863,11 +891,11 @@ jq -e --arg request "$REQUEST" '.status.backup |
   .request == $request and .success == true and (.snapshot | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
 ```
 
-The receipt is the object that satisfied the success wait, not a later read of mutable backup status. Keep the request-ID check so a different capture cannot be mistaken for this request.
+Require success for this request and the full snapshot ID. Keep the receipt from the wait, not a later read of mutable status.
 
-Require this request's success and full snapshot identity. When only publication fails, BackupFailed retains complete staging separately from application health. Correct publication inputs and issue another unique request using the same annotation and waits above, including while `spec.running` is false. Retry publishes retained capture without reopening writers; its original boundary does not advance. Request a subsequent fresh capture for later writes. Never delete staging or change state/staging/version while publication is pending. Capture failure is not a usable point and does not itself establish source damage; explicit start remains available for a proven-intact source once execution has ended. Uncertain state or incomplete mutation still refuses start.
+If only publication failed, `BackupFailed` leaves the complete capture in staging. Correct the publication inputs and submit another unique request with the same annotation and waits, even while stopped. This publishes the same capture without reopening writers; request a fresh capture for later writes. Do not remove staging, change claims/native version or uninstall until publication succeeds.
 
-For a failed read-only capture, inspect its bound result before deciding whether to resume the source:
+If capture itself failed, it produced no usable point but did not necessarily damage the source. Before resuming it, inspect the bound read-only result:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json |
@@ -876,19 +904,17 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs
 ```
 
-Require no executing serving/native-worker Pods before an explicit [Start](#start). `sourceIntact` is established by the worker only after graceful shutdown, intact native state and matching version; it is not permission to resume uncertain mutation. Keep failed diagnostics and do not clear markers. Starting does not turn the failed capture into a usable point.
+Require no executing serving or native-worker Pods before [starting](#start). The worker reports `sourceIntact` only after graceful shutdown, intact state and a matching version. Unconfirmed graceful shutdown blocks capture, not ordinary restart of known committed state. Uncertain or incomplete mutation still blocks startup; keep diagnostics and do not clear markers.
 
-After correcting the capture failure, submit another unique request through the ordinary capture interface above, including while stopped. No chart preparation, claim replacement, source reconstruction or marker removal is required for an owned incomplete capture. Under source and staging locks, the worker independently verifies the stopped source and reclaims only its own uncommitted partial capture using the existing ownership manifest.
+After correcting a failed capture, submit a fresh request, including while stopped. Under the source and staging locks, the worker verifies stopped state and reclaims only its own uncommitted partial capture. Unknown or foreign staging blocks retry; establish ownership rather than deleting markers. Complete captures use publication retry instead. No retry overrides stopped intent.
 
-Unknown or foreign partial staging remains refused; retain its diagnostics and resolve ownership rather than deleting markers. A complete protected capture is never reclaimed by this path: publication retry reuses that capture on its original claim and does not advance its boundary. Neither retry nor a stale result overrides stopped runtime intent.
-
-Monitor absent/stale/failed scheduled backups, staging capacity and required secondary protection. The CronJob submits this same request interface. Native locking remains enabled; never blindly unlock. Damaged latest history fails visibly rather than selecting an older point or initializing.
+Monitor missing, stale or failed scheduled backups, staging capacity and required secondary protection. The CronJob uses the same request interface. Never blindly unlock. Damaged latest history fails visibly; it does not select an older point or initialize.
 
 ## Apply static configuration
 
-Starting condition: publication complete and no native work executing. Edit intended retained static configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Apply scheduling changes without altering native version, hostname or routing intent. Helm must preserve live runtime choice, including deliberate stop:
+Finish publication and wait for native work to end. Edit the retained settings, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Use the dedicated [replacement](#replacement-upgrade-and-promotion) or [endpoint change](#change-the-selected-endpoint) route for version or routing changes. Helm must preserve live runtime intent, including deliberate stop.
 
-Client-side updates patch changes and removals between release manifests; they do not repair unchanged out-of-band edits or provide concurrent-writer conflict protection. Restore supported direct edits explicitly before applying conflicting configuration.
+Client-side updates apply manifest differences. They do not repair unchanged fields edited out of band or protect against concurrent writers. Restore supported direct edits before applying conflicting configuration:
 
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
@@ -896,21 +922,21 @@ helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTE
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
 ```
 
-Native version and endpoint changes retain their dedicated procedures below. Applying configuration does not repair failed state or finish pending publication.
+### Verify that static changes preserve stop
 
-To check that a deliberate stop survives a real static change, first complete [Stop](#stop). Select an intended controller CPU request different from its current effective value; the example changes the default `20m` request to `25m`. Confirm capacity and adjust this choice if the deployment already selects another value, then run the preparation and upgrade above:
+For this check, first [stop](#stop) the application. Choose a controller CPU request different from its effective value. The example changes `20m` to `25m`; confirm capacity and adjust if needed. Then run the chart preparation and upgrade above:
 
 ```bash
 yq -i '.services[strenv(INSTANCE)].controller.resources.requests.cpu = "25m"' "$VALUES"
 ```
 
-After the upgrade, run the Stop condition/result and Pod inspection commands again without issuing another stop patch. Require `.spec.running == false`, current-generation Stopped and no serving/native-worker Pods. Restart only the controller through [Restart the controller](#restart-the-controller), require the same stopped result, then use the ordinary [Start](#start). Do not change the native version or endpoint to exercise static configuration.
+Repeat the [Stop](#stop) checks without reissuing the patch. Require `.spec.running == false`, current-generation `Stopped` and no serving/native-worker Pods. [Restart the controller](#restart-the-controller) and require the same result before ordinary [start](#start). Do not change the native version or endpoint for this check.
 
 ## Stop and start
 
 ### Stop
 
-Load [retained context](#load-retained-context) only; no chart preparation is needed. Ordinary stop is allowed during pending/failed publication. Export needed diagnostics and persist native intent; do not scale generated Deployments:
+Load [retained context](#load-retained-context) and export needed diagnostics. An ordinary stop is allowed during pending or failed publication. Patch runtime intent; do not scale generated Deployments:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch forgejoapplication/forgejo \
@@ -922,11 +948,11 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,deployments
 ```
 
-Require confirmed drainage. Serving can continue through API/controller observation loss; a stop request or unreachable source is not retirement.
+Require current-generation `Stopped` and no executing serving or native-worker Pods. Serving can continue if the API or controller cannot observe the workload. A stop request or an unreachable source is not proof of retirement.
 
 ### Start
 
-After an initially stopped installation, an intact stop, or a failed read-only capture with the [established intact-source result](#capture-and-retry-publication) and no executing workers, load [retained context](#load-retained-context) only and explicitly start the same deployment:
+Load [retained context](#load-retained-context). Start an initially stopped installation, an intact stopped deployment, or one with a [proven intact source after failed capture](#capture-and-retry-publication) and no executing workers:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch forgejoapplication/forgejo \
@@ -937,22 +963,22 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-Verify useful HTTP/SSH behavior without backup access. Failed initialization, reconstruction or migration remains failed across runtime intent; never clear markers to restart uncertain state.
+Verify useful HTTP/SSH behavior. Existing committed state needs no backup access; an unprepared target may still need its configured repository. Failed initialization, reconstruction or migration stays failed across changes to running intent. Never clear markers to start uncertain state.
 
 ### Restart
 
-Load [retained context](#load-retained-context) only. For an ordinary restart of a deployment with running intent and no executing capture or failed initialization, reconstruction or migration, use the commands below. They also retry a corrected OIDC startup refusal; that refusal does not require clearing lifecycle markers:
+Load [retained context](#load-retained-context). Restart only a deployment with running intent, no executing capture and no failed initialization, reconstruction or migration. The same commands retry a corrected OIDC refusal without clearing markers:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/forgejo
 kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/forgejo --timeout=10m
 ```
 
-Verify the installation's useful HTTP/SSH behavior. Retained-state restart does not require repository access or OIDC re-registration.
+Verify useful HTTP/SSH behavior, not just rollout status. A retained-state restart needs neither the repository nor OIDC re-registration.
 
 ### Restart the controller
 
-Load [retained context](#load-retained-context) only. The controller is independently restartable; no chart acquisition or application restart is needed:
+Load [retained context](#load-retained-context). Restart only the controller; no chart preparation or serving restart is needed:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/forgejo-controller
@@ -961,15 +987,15 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yam
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,deployments
 ```
 
-An intentionally stopped application must remain stopped with no serving/native-worker Pods. Reuse the [Stop](#stop) condition/result checks without reissuing its patch; a new stop request would hide an unintended restart. A running application retains running intent and native state. Do not restart its serving component merely to restart lifecycle management.
+For an intentionally stopped instance, repeat the [Stop](#stop) checks without its patch so an unintended restart stays visible. For a running instance, verify running intent and native state are unchanged.
 
 ## Replacement upgrade and promotion
 
-Use this sequence for same-release reconstruction or a native transition supported by the selected replacement package. Supply the verified package, independent empty state/staging claims, retained native identity, usable append-only repository access, and an authorized verified recovery point. Source and target share VALUES and logical instance but have separate deployment intent and storage.
+Use this route for same-release reconstruction or a supported native upgrade on a separate deployment. Source and target share `VALUES` and logical identity, not claims or runtime intent. Supply the verified artifact, independent empty state/staging claims, retained identity, append-only repository access and a verified authorized point.
 
-Arrange the interruption/data-loss boundary first. The environment must restrict target **HTTP and SSH** to acceptance operators without alternate-route bypass. No production effects or ordinary writes are allowed during validation. Apply the contract's [responsibility boundaries](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries) and [operator-owned service activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including source-loss recovery and returning-source handling. The target reconstructs without discovering, contacting or retiring the source; source exclusion is not established by target Ready.
+Agree the interruption and data-loss boundary. Restrict target **HTTP and SSH** to acceptance operators with no alternate route. Do not admit ordinary writes or trigger production effects during validation. The target does not discover, contact or retire its predecessor. The operator owns [source exclusion and production activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including a returning source; target Ready does not prove exclusion. See the [package and operator responsibilities](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries).
 
-Before interrupting a reachable source, resolve latest stable once for the new target and check its supported source-data versions. For a lost source, use independently retained configuration without calling its API. Reuse a matching package entry; select an unused key only for a different artifact. This does not change the source selection. Once the target is recorded, resume that target rather than repeating acquisition:
+Select the target artifact before interrupting a reachable source. Resolve latest stable once for an upgrade. For same-release reconstruction, add `--version` with the recorded chart version to `helm pull` below and confirm the native version is the intended one. Check source-data compatibility in the selected release record and stop if either interface check fails. For a lost source work from retained configuration, not its API. Reuse a matching package entry; a new artifact needs a separate key. If the target is already recorded, [resume it](#resume-an-interrupted-recovery) rather than repeating acquisition:
 
 ```bash
 export TARGET_PACKAGE=forgejo-replacement
@@ -994,7 +1020,7 @@ if [ -n "$MATCHING_PACKAGE" ]; then TARGET_PACKAGE="$MATCHING_PACKAGE"; fi
 
 ### Capture final writes before source stop
 
-Load the reachable source's retained context and [prepare the chart-backed operation](#prepare-a-chart-backed-operation) for this deliberate scheduling/routing change. Withdraw external HTTP/API and **direct SSH** through enforced routing/firewall controls, drain clients and prevent concurrent operators/scheduled captures. Keep both protocols closed through capture and publication retry. Disable ingress and capture scheduling, preserving its prior schedule:
+For a reachable source, load its [retained context](#load-retained-context) and [prepare the chart-backed operation](#prepare-a-chart-backed-operation). Withdraw external HTTP/API and **direct SSH** using enforced routing or firewall controls. Drain clients, exclude concurrent operators/scheduled captures, and keep both routes closed through capture and any retry. Save the original settings before disabling ingress and the schedule. For a lost or already excluded source, skip to [use a retained point](#use-a-retained-point-without-source-access).
 
 ```bash
 export SOURCE_DEPLOYMENT="$DEPLOYMENT"
@@ -1019,7 +1045,7 @@ helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTE
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o yaml
 ```
 
-Let admitted work finish. If publication is pending/failed, complete it through [Capture and retry publication](#capture-and-retry-publication) with original claims/version while intake stays closed. That publishes retained capture, not later writes. Only after pending publication completes, request fresh final capture and durable stop in **one** merge patch:
+Let admitted work finish. If publication is pending or failed, [finish it](#capture-and-retry-publication) with the original claims/version and intake closed; it does not include later writes. Then request a fresh capture and durable stop in **one** patch:
 
 ```bash
 REQUEST="final-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 8)"
@@ -1034,7 +1060,7 @@ jq -e --arg request "$REQUEST" '.status.backup |
   .request == $request and .success == true and (.snapshot | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
 ```
 
-Require successful publication of the fresh final capture, inclusion of final writes and required secondary protection. The atomic request prevents writer restart between capture and stop. Failure postpones replacement; retry publication through the ordinary interface while keeping running false and original claims/version. Then verify drainage:
+Require successful publication, inclusion of final writes and any required secondary protection. The atomic request prevents writers restarting between capture and stop. If publication fails, postpone replacement and [retry](#capture-and-retry-publication) with `running: false` and the original claims/version. Then verify drainage:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait forgejoapplication/forgejo --for=condition=Stopped --timeout=30m
@@ -1045,11 +1071,15 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$SOURCE_DIR/source-pvc.json"
 ```
 
-Prevent source restart and direct volume writes. Keep its release, CR, claims and Secrets stopped and retained through target acceptance and activation. The stopped controller removes its managed HTTP ingress; the static SSH Service remains but must have no serving endpoints. Keep enforced external restrictions on both protocols. Finalization belongs after activation, so an abandoned switch can explicitly resume an intact source.
+Prevent source restart and direct volume writes. Require the managed HTTP ingress gone and no endpoints behind the remaining SSH Service. Keep both external restrictions in force. For replacement, retain the stopped release, CR, claims and Secrets through activation, and [select the recovery point](#select-the-recovery-point). For removal without replacement, [continue removal](#collect-cleanup-inputs-and-finalize).
 
-For a lost source or one already excluded from production, skip source API calls and select `SOURCE_DEPLOYMENT`, `SOURCE_DIR` and `SOURCE_HOST` from independently retained configuration/declarations. Save the original schedule in `"$SOURCE_DIR/backup-schedule-before-operation"` using the save-if-absent block above before target preparation clears it. Preserve that file across retries/shell changes. Use the authorized verified recovery point within the accepted data-loss boundary; the operator must enforce source exclusion before production activation, not as a prerequisite for isolated target reconstruction.
+#### Use a retained point without source access
 
-Select the authorized full snapshot ID from the final source capture, or read the already selected point for a lost source without contacting it:
+For a lost or already excluded source, skip its API. Set `SOURCE_DEPLOYMENT`, `SOURCE_DIR` and `SOURCE_HOST` from independently retained configuration and declarations. Save the original schedule to `"$SOURCE_DIR/backup-schedule-before-operation"` with the save-if-absent block above, before target preparation clears it. Keep the file across retries and shell changes. Use an authorized verified point within the accepted data-loss boundary. Isolated reconstruction does not require the source to respond or prove stop; production activation still requires independent exclusion.
+
+#### Select the recovery point
+
+Read the full snapshot ID from the bound final capture receipt or the retained selection for a lost source. Use `backup-result.json` only if it is the authorized receipt, not a stale local copy:
 
 ```bash
 set -euo pipefail
@@ -1064,11 +1094,11 @@ else
 fi
 ```
 
-For secondary recovery, select its verified destination snapshot ID and repository bindings, not the primary snapshot ID. Target preparation below retains this selection at `operations.recovery.points.<instance>.selected`, bound to the target deployment as its reconstruction input. Keep receipts until that binding and the snapshot are independently retained. This is not a retirement or acceptance record. Keep source exclusion enforced independently; no backup or source unreachability proves it.
+For a secondary, use its verified destination snapshot ID and its own repository bindings, not the primary ID. Target preparation retains this selection at `operations.recovery.points.<instance>.selected` as an input bound to the target. Keep the receipts until the binding and point are independently available. Neither the point nor source unreachability proves retirement or acceptance.
 
 ### Prepare the replacement
 
-Choose an unused target deployment, an existing supplied cluster and a fresh namespace. Acquisition above has resolved `TARGET_VERSION` from the selected chart's native default. Retain a separate package key if adopting another chart; never overwrite the source package selection.
+Choose an unused target deployment, a supplied cluster and a fresh namespace. Use `TARGET_VERSION` and the package key resolved above; do not overwrite the source package selection.
 
 ```bash
 {
@@ -1107,7 +1137,7 @@ cd "$TARGET_DIR"
 }
 ```
 
-Wait for the next prompt. Keep the source-input directory and saved backup schedule available until activation succeeds. The selected deployment supplies the target's native-version and hostname intent:
+Wait for the next prompt. Keep `SOURCE_DIR` and its saved schedule available until activation. Adjust the example claim capacities before creation. For source loss, the source-input directory must hold independently retained files, not depend on mounting the source cluster:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -1155,13 +1185,9 @@ if [ -f "$REPOSITORY_INPUTS/ca.crt" ]; then
 fi
 ```
 
-With the selected `pass` store, now run [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) in this target shell before any runtime Secret creation. It retrieves the original encrypted values directly to the target, without requiring source plaintext. Later OIDC rotation reads this retargeted binding. Standalone operators verify independent custody of the copied originals.
+With `pass`, [recover the retained working inputs](#recover-working-inputs-on-a-replacement) in this target shell before creating Secrets. Later OIDC rotation reads the retargeted binding. Without `pass`, verify independent custody of the copied originals. The target uses the captured native authentication records and the same provider/client; do not generate identity or mount source state.
 
-Restore the original native identity, not fresh keys or source-mounted state. For secondary recovery, select its surviving repository URL and supply that repository's own append-only transport credential and encryption key under target `repository/`; use its destination snapshot identity, not assumed primary IDs. Preserve any composed binding form instead of introducing a conflicting direct URL. Native auth records come from capture; retain the matching provider/client independently.
-
-Missing required repository files stop preparation before creating an empty runtime Secret. When changing endpoints, supply that endpoint's independently retained append-only credential and encryption key before continuing.
-
-Refresh declarations and native configuration after the selected repository/endpoint choices:
+For secondary recovery or a repository change, select the surviving repository URL and put its own append-only credential and encryption key under target `repository/`. Preserve the composed binding where used; do not add a competing direct override. Missing required files stop preparation. Refresh declarations and create the repository Secrets only after the selection and inputs are correct:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -1180,11 +1206,9 @@ while IFS= read -r BACKUP_SECRET; do
 done <<< "$BACKUP_SECRETS"
 ```
 
-Run [Render configuration](#render-configuration) in this same target shell to create the existing configuration Secret, including optional OIDC registration and its retained secret. Do not construct a separate replacement Secret recipe.
+[Render configuration](#render-configuration) in this shell using the retained identity and selected OIDC input. [Prepare the target TLS Secret](#prepare-the-tls-secret), keeping the selected certificate provider and trust, including isolated staging trust where applicable. Use the target declarations, not the source Secret. Do not run initial DNS creation for retained hostnames; change their addresses below.
 
-Prepare the target TLS Secret through the certificate commands in [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) in this target shell before installing. Skip its initial DNS creation for retained production hostnames; their address change follows below. Retain the installation's certificate-provider and CA choices, including isolated staging trust where selected. Use the target declarations, not a copied source Secret.
-
-Source durable stop and target HTTP/SSH acceptance restrictions must now be enforced. For slots sharing a cluster/node, supply nonconflicting SSH LoadBalancer/NodePort assignments before installing; do not delete the retained source to free a port. Point authorized hostnames to target ingress/SSH and confirm authoritative/public answers before endpoint acceptance:
+Before installing, enforce restricted target HTTP/SSH and, for the reachable-source route, keep its durable stop and external restrictions. A lost source does not block isolated reconstruction. On a shared cluster/node, allocate nonconflicting SSH LoadBalancer or NodePort assignments without deleting the retained source. Point the authorized hostnames to the intended ingress and SSH destinations and confirm authoritative/public answers:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
@@ -1196,13 +1220,13 @@ dig @1.1.1.1 +short "$FORGEJO_HOST" A
 dig @8.8.8.8 +short "$FORGEJO_HOST" A
 ```
 
-For hosting.de, when an independently retained source assignment is already available, set `DNS_HOST="$FORGEJO_HOST"`, `DNS_IPV4="$INGRESS_IPV4"` and `DNS_SOURCE_IPV4` to that assignment, then follow Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address). For a distinct `SSH_HOST`, repeat when its retained source assignment is available, using that hostname and its actual source/target SSH addresses. Preserve record IDs/TTLs and complete publication/client-route verification before returning here.
+For hosting.de with an independently retained source assignment, set `DNS_HOST="$FORGEJO_HOST"`, `DNS_IPV4="$INGRESS_IPV4"` and `DNS_SOURCE_IPV4` to the retained source address. Follow [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address), preserving record IDs and TTLs. Repeat for a distinct `SSH_HOST` with its actual source and target SSH addresses. Return after verifying publication and client routing.
 
-For an existing hostname, retain its previous TTL when changing DNS. Target-cluster and acceptance-client resolvers, including a browser's own cache, may still select the source even when authoritative servers and public resolvers return the target. Have their operators establish convergence, or allow the previous TTL to expire before useful-login acceptance. Certificate readiness does not establish that every client has converged. Do not change resolvers or clear caches to evade this prerequisite.
+Authoritative/public answers and a Ready Certificate do not prove that the target cluster or acceptance clients, including the browser, have converged. Establish convergence with their operators or allow the previous TTL to expire before useful-login acceptance. Do not evade this check by changing resolvers or clearing caches.
 
 ### Reconstruct and accept
 
-Run [Create the application once](#create-the-application-once) in the selected target context, explicitly choosing `INITIAL_RUNNING=true` to reconstruct now or `false` to defer all native work. Do not inspect or adopt predecessor runtime intent. Then run [Install the release](#install-the-release), which reads the target's live intent for Ready/Stopped acceptance. If installed stopped, stop this procedure before recovery/service acceptance; explicitly [Start](#start) when reconstruction is authorized, then complete the running TLS/HTTPS checks from Install the release without reinstalling Helm. Once Ready, retain the target results:
+In the target context [create the application once](#create-the-application-once), choosing `INITIAL_RUNNING=true` to reconstruct now or `false` to defer native work. Then [install the release](#install-the-release). For a stopped target, defer acceptance until an authorized [start](#start) and the running-install checks without reinstalling. When Ready, retain the native results:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json > "$INSTALL_DIR/recovery-result.json"
@@ -1219,15 +1243,13 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods -o json |
   > "$INSTALL_DIR/recovery-receipt.json"
 ```
 
-Inspect native preparation logs, selected repository/snapshot and operation result. Require the authorized final point, intended native version and independent PVC UIDs/backing volumes. Native preparation restores the captured version, flushes native queue state and performs the supported forward migration. An empty initialization is not recovery of expected history; lookup/integrity failure does not permit it.
+Inspect native preparation logs, repository, snapshot and result. Require the authorized point, intended version and independent PVC UIDs/backing volumes. Existing and restored data use the same native preparation and migration path; reconstruction restores the captured version, flushes native queues and performs the supported forward migration. An empty initialization is not recovery; lookup or integrity failure must stop it.
 
-Through restricted real HTTP/SSH, verify the selected point's expected repositories/content, grants, SSH host identity and the installation's agreed useful behavior. Check ordinary sources are denied and verify fresh OIDC login if selected. Push permitted test work, verify its contents, then run [Capture and retry publication](#capture-and-retry-publication) in this target shell. Require the new point to include that work.
+Before test writes verify that native effects cannot cause unapproved production work. Through restricted real HTTP/SSH, verify ordinary access is denied and check the recovered repositories/content, grants, SSH host identity and agreed useful behavior. If OIDC is selected, repeat the [fresh browser login check](#check-useful-browser-login-and-private-git-work). Push permitted test work, verify its contents, then [capture and publish](#capture-and-retry-publication) in this target shell. Require the subsequent point to include the new work.
 
-The replacement is now accepted under restricted HTTP/SSH access with a successful subsequent backup. In a composed installation, pause here until cross-service acceptance is complete; keep target access restricted until the operator activates production under the service-authority boundary above.
+Keep the original `recovery-result.json`, `target-pvc.json` and `recovery-receipt.json` for the comparison below; `RECOVERY_APPLICATION`, `RECOVERY_PVCS` and `RECOVERY_RECEIPT` can name retained originals. The preparation Pod need not still exist. Never manufacture a missing receipt from current status. Keep the successful subsequent `backup-result.json` from the current application.
 
-Verify that configured native effects cannot cause unapproved production work. Keep the original reconstruction's `recovery-result.json`, `target-pvc.json` and native preparation receipt until the comparisons below finish; `RECOVERY_APPLICATION`, `RECOVERY_PVCS` and `RECOVERY_RECEIPT` may name those originals. The preparation Pod need not still exist. Never manufacture a missing receipt from current status. Keep the successful subsequent `backup-result.json` from the current application.
-
-Inspect the current application and claims separately from the original reconstruction inputs, including after a supported retained-state reinstall:
+Read the current application and claims separately, including after a supported retained-state reinstall:
 
 ```bash
 set -euo pipefail
@@ -1235,7 +1257,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/accepted-pvc.json"
 ```
 
-Compare the original selected snapshot with the native preparation result, then compare the current application's logical identity, claim names and PVC UIDs. An originally bound claim must retain its backing PV name. Only the original staging claim may go from Pending with no bound PV to Bound on its first PV; its PVC UID must remain unchanged. Current claims must be Bound with nonempty PV names. A supported retained-state reinstall may change the application UID, not rebind storage or adopt different claims. The current backup must belong to that current UID.
+Compare the selected snapshot and native preparation receipt, then compare logical identity and storage. Claim names and PVC UIDs must match. Originally bound claims must keep their PV; only initially Pending staging may bind its first PV, without changing PVC UID. Both current claims must be Bound. A retained-state reinstall may change the application UID, not storage. The subsequent backup must belong to that current UID:
 
 ```bash
 # Compare native reconstruction, storage and subsequent backup.
@@ -1285,11 +1307,13 @@ test "$(jq -er '.metadata.uid' "$INSTALL_DIR/backup-result.json")" = \
   "$(jq -er '.metadata.uid' "$INSTALL_DIR/accepted-application.json")"
 ```
 
-Keep the selected point, canonical deployment/package/cluster bindings and protected-input references independently available. The selected point remains the source point, not the target's subsequent backup. Native output files are disposable comparison inputs; do not retain application/PVC identity ledgers, acceptance flags or elapsed-time measurements in the installation record.
+Keep the selected point, canonical deployment/package/cluster bindings and protected-input references independently available. The selected point stays the reconstruction input, not the target's subsequent point. Native receipts are comparison inputs, not an installation ledger of PVC identities, elapsed time or acceptance.
+
+Keep HTTP and SSH restricted after acceptance. In a composed installation, pause until cross-service acceptance is complete and the coordinator authorizes activation.
 
 ### Activate the replacement
 
-After standalone acceptance or the coordinator's activation decision, restore the approved capture schedule and remove environment restrictions to activate production HTTP and SSH:
+After acceptance and any required coordination, independently confirm source exclusion and authority to activate production. In a new shell, [load the retained target context](#load-retained-context), [prepare the recorded chart](#prepare-a-chart-backed-operation) and select the same `SOURCE_DIR` for the saved schedule. Do not restore the temporarily empty value. Restore the approved schedule and require current-generation Ready before lifting only the authorized HTTP and SSH restrictions:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$SOURCE_DIR/backup-schedule-before-operation")
@@ -1303,13 +1327,13 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-Verify ordinary HTTP/SSH access and the restored schedule, then remove `"$SOURCE_DIR/backup-schedule-before-operation"`. In another shell, select the same source-input directory before activation; never restore the temporarily empty schedule as the original. Keep canonical target bindings and the selected recovery input in the installation record. Keep source stopped/retained until disposition is authorized. If target writes occurred, never automatically reactivate the predecessor; establish authoritative state and reconcile explicitly. Failed/ambiguous mutation remains stopped: retain diagnostics and reconstruct on another independent empty target, not by deleting markers.
+Lift only the approved restrictions. Verify ordinary HTTP/SSH access and the restored schedule, then remove `"$SOURCE_DIR/backup-schedule-before-operation"`. Keep the predecessor stopped and retained until disposition is authorized. If the target accepted writes, establish authoritative state before any predecessor resumption. Failed or ambiguous mutation stays stopped: retain diagnostics and reconstruct on another independent empty target, not by deleting markers.
 
-An earlier isolated rehearsal may use a deployment-local candidate hostname and restricted real HTTP/SSH, but must not publish competing history or cause production effects. It does not include later source writes. After the final source capture, reconstruct a fresh target through this sequence; do not silently promote the earlier rehearsal.
+An earlier isolated rehearsal may use a candidate hostname and restricted real HTTP/SSH, but may not cause production effects or publish competing history. It omits later source writes. After final capture, reconstruct a fresh target rather than silently promoting the rehearsal.
 
 ### Resume an interrupted recovery
 
-Select the existing target deployment's [retained context](#load-retained-context), not a new placement. Read its selected snapshot input without requiring source access or old receipts:
+Load the already recorded target's [retained context](#load-retained-context). Read its selected point and inspect live state without requiring the source or old receipts:
 
 ```bash
 set -euo pipefail
@@ -1322,21 +1346,21 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json |
   jq '.items[] | {name:.metadata.name,uid:.metadata.uid,volume:.spec.volumeName,phase:.status.phase}'
 ```
 
-Use the canonical deployment, cluster, package, claim and Secret bindings and actual native API to establish current state. Confirm selected reconstruction point, native operation outcomes, storage ownership, source exclusion and actual allowed/denied HTTP/SSH behavior. Where a completed preparation receipt remains available, use it for the comparison above; it is not authoritative configuration. If native history cannot establish the selected reconstruction or current authority, stop and resolve it rather than inventing a missing receipt or trusting DNS.
+Use the recorded deployment, cluster, package, claims and Secrets to locate the native resources. Establish the reconstruction point, native operation outcome, storage ownership, source exclusion and actual allowed/denied HTTP/SSH. Compare an available bound preparation receipt to the retained selection; it is not configuration. Stop if native history cannot establish what was reconstructed or who has authority. Neither DNS nor an invented receipt settles it.
 
-If ordinary access is already active, verify useful HTTP/SSH access and the backup schedule without replaying reconstruction or activation. If it is restricted, resume activation only after the required native and useful-behavior checks and independent source exclusion. Never recreate the target or retire the source again merely because a local acknowledgement was lost. Keep the source retired if either deployment may have accepted production work; ambiguous authority blocks mutation.
+If ordinary access is already active, verify useful HTTP/SSH and the schedule. Do not replay reconstruction or activation after a lost acknowledgement. If access is still restricted, finish native and useful-behavior checks and confirm source exclusion before activation. Keep the source retired if either deployment may have accepted production work; ambiguous authority blocks mutation.
 
 ### Abandon before activation
 
-Only if the target accepted no production work or caused production effects, [Stop](#stop) it and confirm current-generation Stopped with no serving/native-worker Pods. Keep target HTTP/SSH restrictions enforced. Target publication into the production repository is an effect: after the subsequent acceptance backup, resolve authoritative recovery history before considering source resumption. Never publish competing history from an abandoned isolated target. If production effects occurred, determine authoritative state and reconcile; do not simply restart the predecessor.
+Use this route only before production work or effects on the target. [Stop](#stop) it, confirm current-generation `Stopped` and no serving/native-worker Pods, and keep both target routes restricted. Publication to the production repository counts as an effect: after an acceptance backup there, reconcile authoritative history before considering source resumption. Never publish competing history or simply restart a predecessor after target effects.
 
-Enter the retained source deployment directory (the original `SOURCE_DIR`) and wait for the next direnv prompt. Confirm source state intact, no mutation unresolved and target unable to accept work. Then restore its saved schedule and static ingress override while it remains stopped:
+Enter the original `SOURCE_DIR`. Confirm intact source state, no unresolved mutation and no target intake. At the next prompt restore inputs, then schedule and ingress while the source stays stopped:
 
 ```bash
 cd "$SOURCE_DIR"
 ```
 
-At the next prompt, with the store-backed installation, first run only the retargeting block at [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) now in the source context. It restores source destinations while preserving encrypted entries, owners and consumers. Then [prepare the source chart-backed operation](#prepare-a-chart-backed-operation), run the recovery section's validator and required-set retrieval blocks, and require source working files to match retained custody before rotation or resumption. Do not generate or reset credentials. Standalone operators preserve the source's independently retained existing inputs. Then restore the source schedule and ingress:
+With `pass`, run only the [retargeting block](#recover-working-inputs-on-a-replacement) first, now in the source context; it preserves encrypted entries, owners and consumers. [Prepare the source chart](#prepare-a-chart-backed-operation), then use the recovery validator and required-set retrieval blocks. Require matching files before rotation or resumption. Without `pass`, keep the independently retained source inputs. Do not generate or reset credentials. Restore the saved schedule and ingress:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
@@ -1351,13 +1375,15 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
   jq -e '.spec.running == false'
 ```
 
-Explicitly [Start](#start) the source. Verify useful HTTP/SSH behavior before restoring production DNS/routes to the source and reopening access. Remove the saved schedule and ingress files only after this succeeds.
+[Start](#start) the source and verify useful HTTP/SSH before restoring production DNS/routes and reopening access. Remove the saved schedule and ingress files only after success.
 
-After successful target activation and authorized retention/data disposition, select the stopped source context and follow [Remove the release](#remove-the-release). Confirm its HTTP route and SSH Service are gone. Retain claims and supplied Secrets until separately authorized disposition.
+### Retire the source after activation
+
+After successful target activation and authorization for retention/data disposition, select the stopped source and [remove its release](#remove-the-release). Verify its HTTP route and SSH Service are gone. Retain claims and supplied Secrets until separately authorized.
 
 ## Change the selected endpoint
 
-Starting condition: retained context loaded, [chart-backed operation prepared](#prepare-a-chart-backed-operation), approved endpoint change, current publication complete and access restricted during the change. Select the new hostname and an unused TLS Secret name; retain existing native identity. Prepare authorized DNS and provider callbacks. Update any separately overridden ssh.hostname deliberately. If removing a hostname override, delete that field to restore package derivation rather than recording the derived hostname as a permanent choice.
+Load [retained context](#load-retained-context) for the running deployment and [prepare the chart](#prepare-a-chart-backed-operation). Require an approved endpoint change and completed publication; restrict access during the change. Choose the new hostname and an unused TLS Secret, preserving native identity. Prepare authorized DNS and provider callbacks. Update a separately selected `ssh.hostname` if intended. To return to hostname derivation, delete the override rather than recording its derived value.
 
 ```bash
 export NEW_HOST=forgejo.acme.fke.systems
@@ -1374,7 +1400,7 @@ SSH_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.hostname' "$CONNECT
 SSH_PORT=$(yq -er '.services[strenv(INSTANCE)].endpoints.ssh.port' "$CONNECTIONS")
 ```
 
-Prepare the new Secret through [DNS, TLS and SSH exposure](#dns-tls-and-ssh-exposure) using these refreshed declarations. Keep the previous Secret until the endpoint change is accepted. Run [Render configuration](#render-configuration) in this same shell, preserving the selected provider/client and retained client secret. Then apply the endpoint change:
+Using the refreshed declarations, [publish DNS for the new hostname](#publish-https-dns), [prepare its TLS Secret](#prepare-the-tls-secret) and verify the intended [SSH route](#route-git-ssh). Retain the previous Secret until acceptance. [Render configuration](#render-configuration) in this shell with the same provider/client and client secret, then apply:
 
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
@@ -1385,15 +1411,17 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
 ```
 
-Verify real HTTPS/SSH and LFS at the newly advertised endpoint and approved OIDC callbacks, then reopen access. Never use URL rewriting as LFS acceptance.
+Verify real HTTPS/SSH, LFS without client-side URL rewriting and the approved OIDC callbacks at the advertised endpoint. Reopen access only after those checks pass.
 
 ## Removal and retained-state reinstall
 
 ### Remove the release
 
-Starting condition: retained context loaded and authorized removal. Close and drain external HTTP and SSH. If final writes must be preserved, complete [atomic final capture and stop](#capture-final-writes-before-source-stop) first; an already-prepared stopped source uses the same request without starting. If publication is pending/failed, retry retained capture while keeping controller, CR, original claims and native version; failed publication postpones planned uninstall, not ordinary stop. Do not change these inputs to escape pending work. Removal needs no chart preparation.
+Load [retained context](#load-retained-context) and confirm authorized removal. Close and drain external HTTP and SSH. If final writes must survive, [capture and stop atomically](#capture-final-writes-before-source-stop); an already prepared stopped source does not need starting. Finish pending or failed publication with the controller, CR, original claims and native version intact. Failed publication postpones uninstall, not stop. Removal itself needs no chart preparation.
 
-**Permanent retirement only:** capture the installed placement's cleanup inputs before deleting its application, even when no local `forgejo-connections.yaml` exists. Extract only the independently selected SSH hostname from the native configuration Secret without printing the protected app.ini. Do not render shared settings that may already describe a replacement. For retained-state reinstall, skip this capture and permanent certificate/DNS cleanup; retain names, certificate and Secret.
+#### Collect cleanup inputs and finalize
+
+**Permanent retirement only:** capture the installed placement's cleanup inputs before deleting the application, even if its local declaration is missing. Read only the SSH hostname from the native configuration Secret; do not print `app.ini` or render settings that may already describe a replacement. For retained-state reinstall, skip this capture and permanent DNS/TLS cleanup.
 
 ```bash
 REMOVAL_APPLICATION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o json)
@@ -1407,9 +1435,9 @@ export DNS_HOST="$FORGEJO_HOST"
 export KUBE_CONTEXT NS TLS_SECRET
 ```
 
-Keep these inputs through finalization and cleanup. For an already absent/unavailable source, use independently retained verified HTTP/SSH/TLS bindings and inspect exact provider assignments through Base's cleanup owners instead. Stop if identity or ownership is uncertain; do not restart the source, guess from current DNS or reconstruct bindings from replacement settings. Unavailable source access does not authorize the live uninstall below.
+Keep these inputs through cleanup. If the source is absent or unavailable, use independently retained, verified HTTP/SSH/TLS bindings for [provider cleanup](#clean-up-exclusive-dns-and-certificates) and skip live uninstall. Stop on uncertain identity or ownership. Do not restart the source or infer its bindings from current DNS or replacement settings.
 
-Persist stop, wait for the current generation and inspect drainage:
+Persist stop and verify the current generation has drained:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch forgejoapplication/forgejo \
@@ -1421,7 +1449,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get forgejoapplication/forgejo -o jso
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs
 ```
 
-With publication complete, no executing writers/native Jobs and removal authorized, finalize while the controller is alive:
+With completed publication, no executing writers/native Jobs and removal authorized, delete the CR while its controller can still finalize it, then uninstall:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete forgejoapplication/forgejo --wait=true --timeout=20m
@@ -1429,25 +1457,31 @@ helm uninstall "$RELEASE" --kube-context "$KUBE_CONTEXT" -n "$NS" --wait --timeo
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc,secrets,ingress,service
 ```
 
-Never uninstall first, bypass finalizers or issue a Helm upgrade between CR deletion and uninstall. Claims, supplied Secrets and shared CRD remain. Namespace/PVC destruction requires separate data-disposition authorization; infrastructure and owned DNS cleanup remain separate.
+Never uninstall first, bypass finalizers or upgrade Helm between CR deletion and uninstall. Claims, supplied Secrets and shared CRD remain. Confirm the HTTP route and SSH Service are gone. Destruction of the namespace or PVCs requires separate data-disposition authorization.
 
-For permanent retirement, use the installed-placement inputs captured before uninstall above, or independently retained verified bindings for an already absent source. Missing inputs block namespace/cluster disposal. Skip this cleanup for retained-state reinstall.
+### Clean up exclusive DNS and certificates
 
-Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then follow [Remove unused service DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `DNS_HOST`; if `SSH_HOST` is distinct, repeat it with `export DNS_HOST="$SSH_HOST"`. Select each retired DNS type/value from the inspected authorized provider assignment, not a replacement's current address. Retain certificates and names used by a replacement or retained-state reinstall; remove only inspected exclusively owned DNS values and verify provider plus authoritative/public absence.
+For permanent retirement only, use the installed-placement inputs captured above or independently retained verified bindings. Missing inputs block namespace/cluster disposal. Keep names and certificates used by a replacement or retained-state reinstall.
 
-Keep the service's protected-input records and encrypted entries for retained history or a replacement. Before separately authorized deletion of a service/deployment record, inspect its protected-input owners and consumers: retain referenced owners or deliberately remove only obsolete inventory references as part of that retirement, preserving encrypted entries and references still needed elsewhere. Run the shared installation validator afterward; dangling owners/consumers block completion.
+Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then [remove unused DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `DNS_HOST`; for a distinct `SSH_HOST`, repeat with `export DNS_HOST="$SSH_HOST"`. Inspect the authorized assignment itself, not the replacement's address. Remove only exclusively owned unused DNS type/value pairs and verify provider and authoritative/public absence.
+
+Keep protected-input records and encrypted entries needed by retained history or a replacement. Before separately authorized deletion of a service or deployment record, check protected-input owners and consumers. Preserve referenced owners or remove only obsolete references. Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record); dangling references block completion.
 
 ### Reinstall retained state
 
-For authorized reinstall after successful finalization use the same identity, claims, configuration and supplied Secrets with no competing predecessor or failed marker. First [load retained context](#load-retained-context), then [prepare the chart-backed operation](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. If configuration was lost, restore retained identity/client-CA inputs and the selected OIDC client secret, then repeat [configuration rendering](#render-configuration), not fresh key/bootstrap generation. Run [Create the application once](#create-the-application-once), explicitly choosing `INITIAL_RUNNING=true` to serve retained state now or `false` to remain stopped; do not recreate storage or credentials. Then run [Install the release](#install-the-release), including its live-intent Ready/Stopped acceptance. If installed stopped, defer the checks below until an explicit [Start](#start) and the running TLS/HTTPS checks from Install the release, without reinstalling Helm.
+Reinstall only after successful finalization, with no competing predecessor or failed marker. [Load retained context](#load-retained-context) and [prepare the chart](#prepare-a-chart-backed-operation); do not inspect the deliberately removed application. Reuse the same claims, identity, configuration and supplied Secrets. If configuration was lost, restore retained identity, client CA and OIDC inputs as selected, then [render it](#render-configuration). Do not regenerate keys or bootstrap credentials.
 
-Verify retained native identity/content, agreed useful behavior and new work, then [capture that work](#capture-and-retry-publication) when backup is configured. Uninstall cannot repair a failed transition or preserve pending publication automatically.
+[Create the application once](#create-the-application-once), selecting `INITIAL_RUNNING=true` to serve now or `false` to remain stopped. [Install the release](#install-the-release) and verify its live intent. If stopped, defer service checks until explicit [start](#start), then run the running-install checks without reinstalling.
+
+Verify retained identity, content and useful behavior with new work. If backup is configured, [capture that work](#capture-and-retry-publication). Reinstall cannot repair a failed transition or rescue pending publication.
 
 ## Handover and reference
 
-Hand over exact artifacts, effective installation/native configuration, native identity, volume inventory, protected keys, repository history, append-only transport and separate filesystem maintenance boundaries, HTTPS/SSH routing metadata, identity dependencies, monitoring/retention responsibility and these procedures. Each successor prepares authorized SSH access and trust through the [Operator manual's workstation policy](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Recovery inputs must be usable without the lost cluster or its Keycloak.
+Hand over the [independently usable inputs](#retain-independently-usable-inputs), effective configuration and volume inventory, repository history and maintenance boundaries, routing metadata, identity dependencies and monitoring/retention responsibilities. The successor prepares authorized [workstation SSH access and trust](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#native-installation-ssh). Before handover, have them retrieve inputs without displaying secrets and, where backup is configured, restore a point with its append-only access and encryption key, verify useful HTTP/SSH, create new work and verify a subsequent usable point.
 
-The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static service choices. Select `--set-string deployment="$DEPLOYMENT"` to validate release, namespace and package version and apply only its static overrides; direct `instance` selection supports standalone values without deployment records. Runtime running/replicas inputs are rejected: patch `ForgejoApplication.spec.running` instead. Omitted static fields derive/default, maps merge and lists replace. Unknown selected-service fields fail; unrelated installation content is ignored. Public connections expose HTTPS/SSH, OIDC/backup requests, credential requirements/bindings and state/staging claims. Configuration provides native app.ini and optional OIDC registration JSON; protected identity and the supplied client secret remain external inputs. Refresh resolved bindings after provider changes.
+The chart's [interface schema](chart/interface.schema.json) and [defaults](chart/defaults.yaml) define static choices. `--set-string deployment="$DEPLOYMENT"` validates release, namespace and package version and applies that deployment's static settings; `--set-string instance="$INSTANCE"` works with standalone values without a deployment record. The chart rejects running/replica settings. Omitted static fields derive or default, maps merge and lists replace. Unknown selected-service fields fail; unrelated entries are ignored.
+
+Connections expose HTTPS/SSH, OIDC/backup requests, credential bindings and claim names. Configuration supplies `app.ini` and optional `.configuration.<instance>.oidc.registration` (`name`, `clientId`, `discoveryUrl`); protected identity and the supplied client secret stay external. Refresh resolved bindings after provider changes.
 
 [Maintainer procedures](AGENTS.md#build-and-publication-identity) own build/publication and additional qualification instructions. [Release records](https://github.com/bartlapp/bartl-forgejo/releases) own exact artifact evidence and consequential qualification limits; composed-run evidence belongs to the [integration record](https://github.com/bartlapp/bartl-app/blob/main/records/reference-installation/README.md#qualification).
 
